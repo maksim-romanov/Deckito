@@ -1,3 +1,5 @@
+use crate::registry::*;
+use std::sync::atomic::Ordering;
 use ash::vk;
 use ash::vk::Handle;
 use std::collections::HashSet;
@@ -130,24 +132,28 @@ pub(crate) fn analysis_input(state: &State, extent: vk::Extent2D, swapchain_form
 }
 
 pub(crate) fn count_draw(command_buffer: vk::CommandBuffer) -> DeviceFns {
-    let mut state = lock();
-    if state.capture {
-        if let Some(index) = state.open_pass.get(&command_buffer.as_raw()).copied() {
-            state.passes[index].draws += 1;
+    if CAPTURING.load(Ordering::Relaxed) {
+        let mut state = lock();
+        if state.capture {
+            if let Some(index) = state.open_pass.get(&command_buffer.as_raw()).copied() {
+                state.passes[index].draws += 1;
+            }
         }
     }
-    state.devices.get(&dispatch_key(command_buffer.as_raw())).copied().unwrap_or_default()
+    device_fns(command_buffer.as_raw())
 }
 
 pub(crate) fn count_dispatch(command_buffer: vk::CommandBuffer) -> DeviceFns {
-    let mut state = lock();
-    if state.capture {
-        match state.open_pass.get(&command_buffer.as_raw()).copied() {
-            Some(index) => state.passes[index].dispatches += 1,
-            None => state.loose_dispatches += 1,
+    if CAPTURING.load(Ordering::Relaxed) {
+        let mut state = lock();
+        if state.capture {
+            match state.open_pass.get(&command_buffer.as_raw()).copied() {
+                Some(index) => state.passes[index].dispatches += 1,
+                None => state.loose_dispatches += 1,
+            }
         }
     }
-    state.devices.get(&dispatch_key(command_buffer.as_raw())).copied().unwrap_or_default()
+    device_fns(command_buffer.as_raw())
 }
 
 pub(crate) type Cb = vk::CommandBuffer;

@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use crate::{config, dump, generate, pacing, presenter, roles, store};
 use crate::loader::*;
+use crate::registry::*;
 use crate::probe::*;
 use crate::state::*;
 use crate::swapchain::*;
@@ -250,7 +251,7 @@ pub(crate) unsafe fn present_scheduled(
             return None;
         }
         let tools = state.tools.get(&key).cloned()?;
-        let fns = state.devices.get(&key).copied()?;
+        let fns = device_fns_by_key(key)?;
         let pacer = state.pacer.get_or_insert_with(|| {
             pacing::Pacer::new(
                 Duration::from_millis(profile.shortest_interval_ms),
@@ -437,6 +438,7 @@ pub(crate) unsafe extern "system" fn queue_present(queue: vk::Queue, info: *cons
         state.frame += 1;
         let analyse = state.roles.is_none() && !state.copy_disabled && state.frame % 120 == 60;
         state.capture = state.capture_frames.contains(&state.frame) || analyse;
+        CAPTURING.store(state.capture, Ordering::Relaxed);
         state.passes.clear();
         state.open_pass.clear();
         state.loose_dispatches = 0;

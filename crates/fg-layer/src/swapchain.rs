@@ -4,6 +4,7 @@ use std::sync::atomic::Ordering;
 
 use crate::{config, dump};
 use crate::present::*;
+use crate::registry::*;
 use crate::state::*;
 use crate::sync::*;
 

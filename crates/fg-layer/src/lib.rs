@@ -8,6 +8,7 @@ mod loader;
 mod pacing;
 mod present;
 mod presenter;
+mod registry;
 mod probe;
 mod roles;
 mod state;

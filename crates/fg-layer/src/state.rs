@@ -1,3 +1,5 @@
+use crate::registry::*;
+use std::sync::atomic::Ordering;
 use ash::vk;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
@@ -77,7 +79,6 @@ pub(crate) struct InstanceData {
 #[derive(Default)]
 pub(crate) struct State {
     pub(crate) instances: HashMap<usize, InstanceData>,
-    pub(crate) devices: HashMap<usize, DeviceFns>,
     pub(crate) images: HashMap<u64, ImageInfo>,
     pub(crate) views: HashMap<u64, ViewInfo>,
     pub(crate) framebuffers: HashMap<u64, Vec<u64>>,
@@ -131,6 +132,7 @@ pub(crate) fn state() -> &'static Mutex<State> {
         initial.dump_frames = read_dump_frames();
         initial.capture_frames.extend(initial.dump_frames.iter().copied());
         initial.capture = initial.capture_frames.contains(&0);
+        CAPTURING.store(initial.capture, Ordering::Relaxed);
         Mutex::new(initial)
     })
 }
@@ -222,6 +224,3 @@ impl State {
     }
 }
 
-pub(crate) fn device_fns(handle: u64) -> DeviceFns {
-    lock().devices.get(&dispatch_key(handle)).copied().unwrap_or_default()
-}

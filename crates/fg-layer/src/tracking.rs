@@ -3,6 +3,7 @@ use ash::vk::Handle;
 use std::ffi::c_void;
 
 use crate::loader::*;
+use crate::registry::*;
 use crate::state::*;
 
 pub(crate) const RENDER_PASS_ATTACHMENT_BEGIN_INFO: i32 = 1_000_108_003;

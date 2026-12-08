@@ -5,6 +5,7 @@ use std::mem::transmute;
 
 use crate::dump;
 use crate::present::*;
+use crate::registry::*;
 use crate::probe::*;
 use crate::state::*;
 use crate::swapchain::*;
@@ -192,9 +193,8 @@ pub(crate) unsafe extern "system" fn create_device(
         device: ash_device,
     };
     let key = dispatch_key(handle.as_raw());
-    let mut state = lock();
-    state.devices.insert(key, fns);
-    state.tools.insert(key, std::sync::Arc::new(tools));
+    register_device(key, fns);
+    lock().tools.insert(key, std::sync::Arc::new(tools));
     result
 }
 
@@ -244,7 +244,7 @@ pub(crate) unsafe extern "system" fn get_device_proc_addr(device: vk::Device, na
     if name == c"vkGetDeviceProcAddr" {
         return Some(erase(get_device_proc_addr as *const () as usize));
     }
-    let next = lock().devices.get(&dispatch_key(device.as_raw())).and_then(|fns| fns.get_device_proc_addr)?;
+    let next = device_fns_by_key(dispatch_key(device.as_raw())).and_then(|fns| fns.get_device_proc_addr)?;
     let original = next(device, name.as_ptr())?;
     Some(intercepted(name).unwrap_or(original))
 }

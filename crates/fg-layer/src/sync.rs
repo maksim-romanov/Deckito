@@ -1,10 +1,10 @@
+use crate::registry::*;
 use ash::vk;
 use ash::vk::Handle;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use crate::state::*;
 
 /// Serialises every use of the game's queue and swapchain between the game's threads and the
 /// presenter thread; only taken while presentation is on.
