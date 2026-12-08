@@ -36,16 +36,18 @@ def test_live_rates_use_the_latest_window(tmp_path):
     assert profiles.live_rates(str(log)) == {"real_fps": 40.0, "shown_fps": 80.0}
 
 
-def test_running_session_needs_a_live_process(tmp_path):
+def test_running_session_needs_a_live_process_with_a_profile(tmp_path):
     home = tmp_path
-    directory = home / "deckfg-diag" / str(os.getpid())
-    directory.mkdir(parents=True)
-    (directory / "layer.log").write_text("layer build=x pid=1 process=RDR2.exe profile=/p/rdr2.toml\n")
-    dead = home / "deckfg-diag" / "999999999"
-    dead.mkdir()
-    (dead / "layer.log").write_text("layer build=x pid=2 process=Old.exe profile=/p/old.toml\n")
-    session = profiles.running_session(str(home), alive=lambda pid: pid == os.getpid())
-    assert session["process"] == "RDR2.exe" and session["profile"] == "/p/rdr2.toml"
+    for pid in (101, 102, 103):
+        (home / "deckfg-diag" / str(pid)).mkdir(parents=True)
+        (home / "deckfg-diag" / str(pid) / "layer.log").write_text("next layer below (device): x\n")
+    profiles_dir = home / ".config" / "deck-framegen" / "profiles"
+    profiles_dir.mkdir(parents=True)
+    (profiles_dir / "rdr2.toml").write_text("mode = present\n")
+    names = {101: "RDR2.exe", 102: "CrGpuMain", 103: "RDR2.exe"}
+    session = profiles.running_session(str(home), alive=lambda pid: pid != 103, process_name=names.get)
+    assert session["pid"] == 101 and session["profile"].endswith("profiles/rdr2.toml")
+    assert profiles.running_session(str(home), alive=lambda pid: pid == 102, process_name=names.get) is None
 
 
 def test_game_from_cmdline_skips_runtime_folders(tmp_path):

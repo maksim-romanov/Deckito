@@ -53,8 +53,23 @@ def _alive(pid: int) -> bool:
     return os.path.exists(f"/proc/{pid}")
 
 
-def running_session(home: str, alive=_alive) -> dict | None:
-    """The newest layer log whose process is still alive and has a game profile."""
+def profile_path(home: str, process_name: str) -> str:
+    """Mirrors the layer: profiles/<executable stem, lower case>.toml."""
+    name = process_name.strip()
+    stem = (name.rsplit(".", 1)[0] if "." in name else name).lower() or "unknown"
+    return os.path.join(home, ".config", "deck-framegen", "profiles", f"{stem}.toml")
+
+
+def _process_name(pid: int) -> str:
+    try:
+        with open(f"/proc/{pid}/comm", encoding="utf-8") as handle:
+            return handle.read().strip()
+    except OSError:
+        return ""
+
+
+def running_session(home: str, alive=_alive, process_name=_process_name) -> dict | None:
+    """The newest live process the layer is loaded into whose executable has a profile."""
     directory = diagnostics_directory(home)
     if not os.path.isdir(directory):
         return None
@@ -64,11 +79,10 @@ def running_session(home: str, alive=_alive) -> dict | None:
         if name.isdigit() and os.path.isfile(log) and alive(int(name)):
             sessions.append((os.path.getmtime(log), int(name), log))
     for _, pid, log in sorted(sessions, reverse=True):
-        with open(log, encoding="utf-8", errors="replace") as handle:
-            header = handle.readline()
-        match = re.search(r"process=(\S+) profile=(\S+)", header)
-        if match:
-            return {"pid": pid, "process": match.group(1), "profile": match.group(2), "log": log}
+        process = process_name(pid)
+        profile = profile_path(home, process)
+        if process and os.path.isfile(profile):
+            return {"pid": pid, "process": process, "profile": profile, "log": log}
     return None
 
 
