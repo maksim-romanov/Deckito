@@ -335,6 +335,7 @@ impl Generator {
         target: vk::Image,
         acquired: vk::Semaphore,
         wait: vk::Semaphore,
+        flash: bool,
     ) -> Result<[vk::Semaphore; 2], String> {
         let command_buffer = self.blit_buffer;
         device
@@ -380,6 +381,12 @@ impl Generator {
             command_buffer, self.output, vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
             target, vk::ImageLayout::TRANSFER_DST_OPTIMAL, &[region], vk::Filter::NEAREST,
         );
+        if flash {
+            device.cmd_clear_color_image(
+                command_buffer, target, vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                &vk::ClearColorValue { float32: [1.0, 0.0, 0.0, 1.0] }, &[color],
+            );
+        }
         let after = [
             barrier(
                 self.output, vk::ImageLayout::TRANSFER_SRC_OPTIMAL, vk::ImageLayout::GENERAL,

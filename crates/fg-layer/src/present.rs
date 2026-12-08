@@ -340,7 +340,7 @@ pub(crate) unsafe fn present_scheduled(
         if matches!(result, vk::Result::SUCCESS | vk::Result::SUBOPTIMAL_KHR) {
             let blitted = swapchain_images(&tools, swapchain).and_then(|images| {
                 let target = *images.get(extra_index as usize).ok_or("extra image index out of range")?;
-                active.blit_to(&tools.device, queue, target, semaphore, wait).map(|pair| (extra_index, pair))
+                active.blit_to(&tools.device, queue, target, semaphore, wait, profile.debug_flash).map(|pair| (extra_index, pair))
             });
             match blitted {
                 Ok(found) => {
