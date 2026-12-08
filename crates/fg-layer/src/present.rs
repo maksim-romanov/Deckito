@@ -45,11 +45,12 @@ pub(crate) fn bump(counter: &AtomicU64) {
 pub(crate) fn limit_frame(profile: &config::Profile) {
     let delay = {
         let mut state = lock();
-        if profile.mode != config::Mode::Present || profile.real_fps_limit == 0 {
+        let cap = if profile.real_fps_limit > 0 { Some(profile.real_fps_limit) } else { crate::steam_limit::current_real_cap() };
+        let Some(cap) = cap.filter(|_| profile.mode == config::Mode::Present) else {
             state.limiter.reset();
             return;
-        }
-        let period = Duration::from_secs_f64(1.0 / profile.real_fps_limit as f64);
+        };
+        let period = Duration::from_secs_f64(1.0 / cap as f64);
         let now = Instant::now();
         let waited = state.limiter.delay(now, period);
         bump(&stats().limited_frames);
@@ -444,6 +445,9 @@ unsafe fn present_with_layer(
     info: *const vk::PresentInfoKHR<'_>,
 ) -> vk::Result {
     let profile = profile();
+    if profile.mode == config::Mode::Present {
+        crate::steam_limit::start();
+    }
     limit_frame(&profile);
     let _guard = queue_guard();
     let copy_done = copy_inputs(queue, info);

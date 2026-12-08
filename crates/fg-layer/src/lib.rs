@@ -14,6 +14,7 @@ mod registry;
 mod probe;
 mod roles;
 mod state;
+mod steam_limit;
 mod store;
 mod swapchain;
 mod sync;
