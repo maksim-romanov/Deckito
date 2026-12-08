@@ -19,4 +19,5 @@ mod swapchain;
 mod sync;
 #[cfg(test)]
 mod tests;
+mod timing;
 mod tracking;

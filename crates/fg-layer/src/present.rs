@@ -198,6 +198,7 @@ pub(crate) fn run_present_job(job: PresentJob) {
         info = info.push_next(&mut mode_info);
     }
     let result = unsafe { (job.present)(vk::Queue::from_raw(job.queue), &info) };
+    crate::timing::record_interval(&crate::timing::SHOWN_INTERVAL, &crate::timing::LAST_SHOWN);
     LAST_PRESENT.store(result.as_raw(), Ordering::Relaxed);
 }
 
@@ -421,7 +422,9 @@ pub(crate) unsafe extern "system" fn queue_present(queue: vk::Queue, info: *cons
         return present(queue, info);
     }
     LAYER_SUBMITTED.store(false, Ordering::Relaxed);
-    guard::guarded(
+    crate::timing::record_interval(&crate::timing::REAL_INTERVAL, &crate::timing::LAST_REAL);
+    let entered = Instant::now();
+    let result = guard::guarded(
         || {
             if LAYER_SUBMITTED.load(Ordering::Relaxed) {
                 std::process::abort();
@@ -429,7 +432,9 @@ pub(crate) unsafe extern "system" fn queue_present(queue: vk::Queue, info: *cons
             present(queue, info)
         },
         || present_with_layer(present, queue, info),
-    )
+    );
+    crate::timing::HOOK_COST.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(entered.elapsed().as_micros() as u64);
+    result
 }
 
 unsafe fn present_with_layer(
@@ -513,6 +518,18 @@ unsafe fn present_with_layer(
                 counters.late_frames.load(Ordering::Relaxed),
             );
             state.append("layer.log", &line);
+        }
+        if state.frame % 600 == 0 {
+            for (name, samples) in [
+                ("real interval", &crate::timing::REAL_INTERVAL),
+                ("shown interval", &crate::timing::SHOWN_INTERVAL),
+                ("present hook cost", &crate::timing::HOOK_COST),
+            ] {
+                if let Some(line) = crate::timing::report(name, samples) {
+                    let line = format!("frame {}: {line}\n", state.frame);
+                    state.append("layer.log", &line);
+                }
+            }
         }
         if state.frame % 600 == 0 {
             if let Some(average) = state.generator.as_ref().and_then(|generator| generator.average_gpu()) {
