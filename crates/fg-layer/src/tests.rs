@@ -2,7 +2,13 @@
 //! layer that records every call it receives. They pin the loader plumbing and the passthrough
 //! behaviour so that restructuring the layer cannot change what the driver sees.
 
-use super::*;
+use crate::loader::*;
+use crate::state::*;
+use ash::vk;
+use ash::vk::Handle;
+use std::ffi::{c_char, c_void, CStr};
+use std::mem::transmute;
+use std::sync::Mutex;
 use std::ptr;
 
 const INSTANCE_KEY: usize = 0x1000;

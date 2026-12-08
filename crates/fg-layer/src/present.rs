@@ -1,0 +1,494 @@
+use ash::vk;
+use ash::vk::Handle;
+use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+
+use crate::{config, dump, generate, pacing, presenter, roles, store};
+use crate::loader::*;
+use crate::probe::*;
+use crate::state::*;
+use crate::swapchain::*;
+use crate::sync::*;
+
+#[derive(Default)]
+pub(crate) struct PresentStats {
+    pub(crate) calls: AtomicU64,
+    pub(crate) direct_not_eligible: AtomicU64,
+    pub(crate) no_generation: AtomicU64,
+    pub(crate) pacer_plain: AtomicU64,
+    pub(crate) acquire_failed: AtomicU64,
+    pub(crate) paired: AtomicU64,
+    pub(crate) first_next_type: AtomicI32,
+    pub(crate) reason_count: AtomicU64,
+    pub(crate) reason_chain: AtomicU64,
+    pub(crate) reason_extended: AtomicU64,
+    pub(crate) detail_logged: AtomicU64,
+    pub(crate) limited_frames: AtomicU64,
+    pub(crate) late_frames: AtomicU64,
+    pub(crate) worst_late_micros: AtomicU64,
+}
+
+pub(crate) fn stats() -> &'static PresentStats {
+    static STATS: OnceLock<PresentStats> = OnceLock::new();
+    STATS.get_or_init(PresentStats::default)
+}
+
+pub(crate) fn bump(counter: &AtomicU64) {
+    counter.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Holds the game thread so real frames come out at `real_fps_limit`. Runs before the queue
+/// lock is taken, so the presenter thread is never blocked by the wait.
+pub(crate) fn limit_frame(profile: &config::Profile) {
+    let delay = {
+        let mut state = lock();
+        if profile.mode != config::Mode::Present || profile.real_fps_limit == 0 {
+            state.limiter.reset();
+            return;
+        }
+        let period = Duration::from_secs_f64(1.0 / profile.real_fps_limit as f64);
+        let now = Instant::now();
+        let waited = state.limiter.delay(now, period);
+        bump(&stats().limited_frames);
+        if waited.is_zero() {
+            bump(&stats().late_frames);
+        }
+        waited
+    };
+    let until = Instant::now() + delay;
+    if delay > Duration::from_micros(1500) {
+        std::thread::sleep(delay - Duration::from_micros(1200));
+    }
+    while Instant::now() < until {
+        std::hint::spin_loop();
+    }
+}
+
+pub(crate) fn profile() -> config::Profile {
+    let mut state = lock();
+    let refresh = state.frame % 60 == 0;
+    let file = state.profile.get_or_insert_with(|| {
+        let path = std::env::var("DECKFG_PROFILE").ok().map(std::path::PathBuf::from).unwrap_or_else(|| {
+            let home = std::env::var("HOME").unwrap_or_default();
+            std::path::PathBuf::from(format!("{home}/.config/deck-framegen/profiles/rdr2.toml"))
+        });
+        config::ProfileFile::new(path)
+    });
+    if refresh {
+        file.refresh();
+    }
+    let current = file.current().clone();
+    PRESENT_ACTIVE.store(current.mode == config::Mode::Present, Ordering::Relaxed);
+    current
+}
+
+/// Copies the three inputs into the store. Returns the semaphore the present must wait on.
+pub(crate) unsafe fn copy_inputs(queue: vk::Queue, info: *const vk::PresentInfoKHR<'_>) -> Option<vk::Semaphore> {
+    let key = dispatch_key(queue.as_raw());
+    let (tools, family, formats, extent, sources, mut store) = {
+        let mut state = lock();
+        if state.copy_disabled {
+            return None;
+        }
+        let tools = state.tools.get(&key).cloned()?;
+        let family = state.queue_families.get(&queue.as_raw()).copied()?;
+        let Some(roles) = state.roles else {
+            if let Some(mut stale) = state.store.take() {
+                drop(state);
+                let _ = tools.device.queue_wait_idle(queue);
+                stale.destroy(&tools.device);
+            }
+            return None;
+        };
+        let (_, extent) = swapchain_extent(&state, info)?;
+        let format_of = |raw: u64| state.images.get(&raw).map(|image| image.format);
+        let formats = [format_of(roles.velocity)?, format_of(roles.depth)?, format_of(roles.hudless)?];
+        let layout_of = |raw: u64, format: vk::Format| {
+            state.layouts.get(&raw).copied().unwrap_or(if dump::has_depth(format) {
+                vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL
+            } else {
+                vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL
+            })
+        };
+        let sources = [
+            store::Source { image: vk::Image::from_raw(roles.velocity), layout: layout_of(roles.velocity, formats[0]) },
+            store::Source { image: vk::Image::from_raw(roles.depth), layout: layout_of(roles.depth, formats[1]) },
+            store::Source { image: vk::Image::from_raw(roles.hudless), layout: layout_of(roles.hudless, formats[2]) },
+        ];
+        let store = state.store.take();
+        (tools, family, formats, extent, sources, store)
+    };
+
+    if store.as_ref().is_some_and(|existing| !existing.matches(&formats, extent)) {
+        let _ = tools.device.queue_wait_idle(queue);
+        if let Some(mut stale) = store.take() {
+            stale.destroy(&tools.device);
+        }
+    }
+    if store.is_none() {
+        match store::Store::new(&tools.device, &tools.memory, family, formats, extent) {
+            Ok(created) => store = Some(created),
+            Err(error) => {
+                let mut state = lock();
+                state.copy_disabled = true;
+                state.append("layer.log", &format!("store creation failed: {error}\n"));
+                return None;
+            }
+        }
+    }
+
+    let waits: &[vk::Semaphore] = if (*info).wait_semaphore_count == 0 || (*info).p_wait_semaphores.is_null() {
+        &[]
+    } else {
+        std::slice::from_raw_parts((*info).p_wait_semaphores, (*info).wait_semaphore_count as usize)
+    };
+    let started = std::time::Instant::now();
+    let outcome = store.as_mut().unwrap().copy_frame(&tools.device, queue, &sources, waits);
+    let elapsed = started.elapsed().as_nanos();
+    let mut state = lock();
+    state.store = store;
+    match outcome {
+        Ok(semaphore) => {
+            state.copy_nanos += elapsed;
+            state.copy_count += 1;
+            Some(semaphore)
+        }
+        Err(error) => {
+            state.copy_failures += 1;
+            let failures = state.copy_failures;
+            state.append("layer.log", &format!("copy failed ({failures}): {error}\n"));
+            if failures >= 5 {
+                state.copy_disabled = true;
+            }
+            None
+        }
+    }
+}
+
+pub(crate) struct PresentJob {
+    pub(crate) present: vk::PFN_vkQueuePresentKHR,
+    pub(crate) queue: u64,
+    pub(crate) swapchain: u64,
+    pub(crate) image_index: u32,
+    pub(crate) wait: u64,
+    pub(crate) present_mode: Option<vk::PresentModeKHR>,
+}
+
+pub(crate) fn run_present_job(job: PresentJob) {
+    let _guard = QUEUE_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let semaphores = [vk::Semaphore::from_raw(job.wait)];
+    let swapchains = [vk::SwapchainKHR::from_raw(job.swapchain)];
+    let indices = [job.image_index];
+    let modes = [job.present_mode.unwrap_or(vk::PresentModeKHR::FIFO)];
+    let mut mode_info = vk::SwapchainPresentModeInfoEXT::default().present_modes(&modes);
+    let mut info = vk::PresentInfoKHR::default().wait_semaphores(&semaphores).swapchains(&swapchains).image_indices(&indices);
+    if job.present_mode.is_some() {
+        info = info.push_next(&mut mode_info);
+    }
+    let result = unsafe { (job.present)(vk::Queue::from_raw(job.queue), &info) };
+    LAST_PRESENT.store(result.as_raw(), Ordering::Relaxed);
+}
+
+pub(crate) fn presenter() -> &'static presenter::Presenter<PresentJob> {
+    static PRESENTER: OnceLock<presenter::Presenter<PresentJob>> = OnceLock::new();
+    PRESENTER.get_or_init(|| presenter::Presenter::new(run_present_job))
+}
+
+/// Queues the presents of this frame: the generated frame now and the real one half an
+/// interval later, or just the real one. Returns `None` when the present must go the direct way.
+pub(crate) unsafe fn present_scheduled(
+    queue: vk::Queue,
+    info: *const vk::PresentInfoKHR<'_>,
+    wait: vk::Semaphore,
+    generated: bool,
+    profile: &config::Profile,
+) -> Option<vk::Result> {
+    let last = vk::Result::from_raw(LAST_PRESENT.load(Ordering::Relaxed));
+    if matches!(last, vk::Result::ERROR_OUT_OF_DATE_KHR | vk::Result::ERROR_SURFACE_LOST_KHR | vk::Result::SUBOPTIMAL_KHR) {
+        return Some(last);
+    }
+    let request = &*info;
+    bump(&stats().calls);
+    let swapchain_raw = if request.swapchain_count > 0 { (*request.p_swapchains).as_raw() } else { 0 };
+    let mut present_mode = None;
+    let mut chain_supported = request.swapchain_count == 1;
+    let mut node = request.p_next as *const Header;
+    while !node.is_null() && chain_supported {
+        if (*node).s_type == vk::StructureType::SWAPCHAIN_PRESENT_MODE_INFO_EXT.as_raw() {
+            let mode_info = &*(node as *const vk::SwapchainPresentModeInfoEXT<'_>);
+            present_mode = (mode_info.swapchain_count == 1 && !mode_info.p_present_modes.is_null())
+                .then(|| *mode_info.p_present_modes);
+        } else if (*node).s_type != vk::StructureType::DEVICE_GROUP_PRESENT_INFO_KHR.as_raw() {
+            stats().first_next_type.store((*node).s_type, Ordering::Relaxed);
+            chain_supported = false;
+        }
+        node = (*node).p_next as *const Header;
+    }
+    if stats().detail_logged.fetch_add(1, Ordering::Relaxed) < 3 {
+        let known = lock().extended_swapchains.contains(&swapchain_raw);
+        let line = format!(
+            "present detail: swapchain_count={} chain_supported={} present_mode={:?} extended={} handle={:#x}\n",
+            request.swapchain_count, chain_supported, present_mode, known, swapchain_raw,
+        );
+        lock().append("layer.log", &line);
+    }
+    if !chain_supported {
+        bump(&stats().reason_chain);
+        bump(&stats().direct_not_eligible);
+        return None;
+    }
+    let swapchain = *request.p_swapchains;
+    let image_index = *request.p_image_indices;
+    let key = dispatch_key(queue.as_raw());
+    let now = Instant::now();
+    let (tools, fns, schedule, mut generator) = {
+        let mut state = lock();
+        if !state.extended_swapchains.contains(&swapchain.as_raw()) {
+            bump(&stats().reason_extended);
+            bump(&stats().direct_not_eligible);
+            return None;
+        }
+        let tools = state.tools.get(&key).cloned()?;
+        let fns = state.devices.get(&key).copied()?;
+        let pacer = state.pacer.get_or_insert_with(|| {
+            pacing::Pacer::new(
+                Duration::from_millis(profile.shortest_interval_ms),
+                Duration::from_millis(profile.longest_interval_ms),
+            )
+        });
+        let schedule = pacer.on_real_frame(now);
+        (tools, fns, schedule, state.generator.take())
+    };
+    let present = fns.queue_present?;
+    let real_job = |wait: vk::Semaphore| PresentJob {
+        present,
+        queue: queue.as_raw(),
+        swapchain: swapchain.as_raw(),
+        image_index,
+        wait: wait.as_raw(),
+        present_mode,
+    };
+
+    if !generated {
+        bump(&stats().no_generation);
+    } else if !schedule.show_generated_now {
+        bump(&stats().pacer_plain);
+    }
+    let mut paired = None;
+    if let (true, true, Some(active), Some(acquire)) =
+        (generated, schedule.show_generated_now, generator.as_mut(), fns.acquire_next_image)
+    {
+        let semaphore = active.next_acquire_semaphore();
+        let mut extra_index = 0u32;
+        let mut result = vk::Result::NOT_READY;
+        for _ in 0..4 {
+            result = acquire(tools.device.handle(), swapchain, 0, semaphore, vk::Fence::null(), &mut extra_index);
+            if matches!(result, vk::Result::SUCCESS | vk::Result::SUBOPTIMAL_KHR) {
+                break;
+            }
+            std::thread::sleep(Duration::from_micros(500));
+        }
+        if !matches!(result, vk::Result::SUCCESS | vk::Result::SUBOPTIMAL_KHR) {
+            bump(&stats().acquire_failed);
+        }
+        if matches!(result, vk::Result::SUCCESS | vk::Result::SUBOPTIMAL_KHR) {
+            let blitted = swapchain_images(&tools, swapchain).and_then(|images| {
+                let target = *images.get(extra_index as usize).ok_or("extra image index out of range")?;
+                active.blit_to(&tools.device, queue, target, semaphore, wait).map(|pair| (extra_index, pair))
+            });
+            match blitted {
+                Ok(found) => {
+                    bump(&stats().paired);
+                    paired = Some(found);
+                }
+                Err(error) => {
+                    let mut state = lock();
+                    state.generate_disabled = true;
+                    state.append("layer.log", &format!("blit failed, generation disabled: {error}\n"));
+                }
+            }
+        }
+    }
+    lock().generator = generator;
+
+    let presenter = presenter();
+    match paired {
+        Some((extra_index, [generated_done, real_done])) => {
+            presenter.schedule(
+                now,
+                PresentJob { image_index: extra_index, wait: generated_done.as_raw(), ..real_job(wait) },
+            );
+            presenter.schedule(schedule.show_real_at, real_job(real_done));
+        }
+        None => presenter.schedule(now, real_job(wait)),
+    }
+    Some(vk::Result::SUCCESS)
+}
+
+/// Generates the frame between the two newest copies. Returns the semaphore the present must
+/// wait on instead of `wait`, or `None` when nothing was generated (`wait` is then untouched).
+pub(crate) unsafe fn generate_frame(
+    queue: vk::Queue,
+    info: *const vk::PresentInfoKHR<'_>,
+    wait: vk::Semaphore,
+    profile: &config::Profile,
+) -> Option<vk::Semaphore> {
+    let key = dispatch_key(queue.as_raw());
+    let (tools, family, format, store, generator) = {
+        let mut state = lock();
+        if state.generate_disabled {
+            return None;
+        }
+        let tools = state.tools.get(&key).cloned()?;
+        let family = state.queue_families.get(&queue.as_raw()).copied()?;
+        let (format, _) = swapchain_extent(&state, info)?;
+        let store = state.store.take()?;
+        let generator = state.generator.take();
+        (tools, family, format, store, generator)
+    };
+    let mut generator = generator;
+    let outcome = (|| -> Result<Option<vk::Semaphore>, String> {
+        if format != vk::Format::B8G8R8A8_UNORM {
+            return Err(format!("unsupported swapchain format {format:?}"));
+        }
+        if store.previous_slot().is_none() {
+            return Ok(None);
+        }
+        if generator.as_ref().is_some_and(|existing| existing.store_id != store.id) {
+            let _ = tools.device.queue_wait_idle(queue);
+            if let Some(mut stale) = generator.take() {
+                stale.destroy(&tools.device);
+            }
+        }
+        if generator.is_none() {
+            generator = Some(generate::Generator::new(&tools.device, &tools.memory, family, &store)?);
+        }
+        let images = swapchain_images(&tools, *(*info).p_swapchains)?;
+        let image = *images.get(*(*info).p_image_indices as usize).ok_or("swapchain image index out of range")?;
+        generator
+            .as_mut()
+            .unwrap()
+            .generate(&tools.device, tools.timestamp_period, queue, &store, image, format, wait, 0.5, profile)
+            .map(Some)
+    })();
+    let mut state = lock();
+    state.store = Some(store);
+    state.generator = generator;
+    match outcome {
+        Ok(semaphore) => semaphore,
+        Err(error) => {
+            state.generate_failures += 1;
+            let failures = state.generate_failures;
+            state.append("layer.log", &format!("generate failed ({failures}): {error}\n"));
+            if failures >= 5 {
+                state.generate_disabled = true;
+            }
+            None
+        }
+    }
+}
+
+pub(crate) unsafe extern "system" fn queue_present(queue: vk::Queue, info: *const vk::PresentInfoKHR<'_>) -> vk::Result {
+    let present = device_fns(queue.as_raw()).queue_present.unwrap();
+    let profile = profile();
+    limit_frame(&profile);
+    let _guard = queue_guard();
+    let copy_done = copy_inputs(queue, info);
+    let generated = match copy_done {
+        Some(copied) if profile.mode != config::Mode::Off => generate_frame(queue, info, copied, &profile),
+        _ => None,
+    };
+    let copy_done = generated.or(copy_done);
+
+    let dump_now = {
+        let state = lock();
+        state.capture && state.dump_frames.contains(&state.frame)
+    };
+    if dump_now {
+        dump_frame(queue, info);
+    }
+    {
+        let mut state = lock();
+        if state.capture {
+            state.write_frame_report();
+        }
+        if state.capture && state.roles.is_none() && !state.copy_disabled {
+            if let Some((format, extent)) = swapchain_extent(&state, info) {
+                let input = analysis_input(&state, extent, format);
+                if let Some(found) = roles::identify(&input, extent.width, extent.height) {
+                    let serial = |raw: u64| state.images.get(&raw).map(|image| image.serial).unwrap_or(0);
+                    let line = format!(
+                        "frame {}: roles velocity=img#{} depth=img#{} hudless=img#{}\n",
+                        state.frame, serial(found.velocity), serial(found.depth), serial(found.hudless),
+                    );
+                    state.append("layer.log", &line);
+                    state.roles = Some(found);
+                }
+            }
+        }
+        if state.frame % 120 == 0 {
+            let fresh = read_dump_frames();
+            let upcoming = state.frame;
+            state.capture_frames.retain(|frame| *frame <= upcoming);
+            state.capture_frames.extend(fresh.iter().copied().filter(|frame| *frame > upcoming));
+            state.dump_frames = fresh;
+        }
+        state.frame += 1;
+        let analyse = state.roles.is_none() && !state.copy_disabled && state.frame % 120 == 60;
+        state.capture = state.capture_frames.contains(&state.frame) || analyse;
+        state.passes.clear();
+        state.open_pass.clear();
+        state.loose_dispatches = 0;
+        if state.frame % 600 == 0 && state.copy_count > 0 {
+            let line = format!(
+                "frame {}: copied {} frames, average cpu cost {} us\n",
+                state.frame, state.copy_count, state.copy_nanos / state.copy_count as u128 / 1000,
+            );
+            state.append("layer.log", &line);
+        }
+        if state.frame % 600 == 0 && PRESENT_ACTIVE.load(Ordering::Relaxed) {
+            let counters = stats();
+            let line = format!(
+                "frame {}: present calls {} paired {} direct {} no-generation {} pacer-plain {} acquire-failed {} next-type {} last-result {} reasons chain {} extended {} limited {} late {}\n",
+                state.frame,
+                counters.calls.load(Ordering::Relaxed),
+                counters.paired.load(Ordering::Relaxed),
+                counters.direct_not_eligible.load(Ordering::Relaxed),
+                counters.no_generation.load(Ordering::Relaxed),
+                counters.pacer_plain.load(Ordering::Relaxed),
+                counters.acquire_failed.load(Ordering::Relaxed),
+                counters.first_next_type.load(Ordering::Relaxed),
+                LAST_PRESENT.load(Ordering::Relaxed),
+                counters.reason_chain.load(Ordering::Relaxed),
+                counters.reason_extended.load(Ordering::Relaxed),
+                counters.limited_frames.load(Ordering::Relaxed),
+                counters.late_frames.load(Ordering::Relaxed),
+            );
+            state.append("layer.log", &line);
+        }
+        if state.frame % 600 == 0 {
+            if let Some(average) = state.generator.as_ref().and_then(|generator| generator.average_gpu()) {
+                let line = format!("frame {}: generation gpu {:.3} ms average\n", state.frame, average.as_secs_f64() * 1000.0);
+                state.append("layer.log", &line);
+            }
+        }
+    }
+    if profile.mode == config::Mode::Present {
+        if let Some(wait) = copy_done {
+            if let Some(result) = present_scheduled(queue, info, wait, generated.is_some(), &profile) {
+                return result;
+            }
+        }
+    }
+    match copy_done {
+        Some(semaphore) => {
+            let waits = [semaphore];
+            let mut modified = *info;
+            modified.wait_semaphore_count = 1;
+            modified.p_wait_semaphores = waits.as_ptr();
+            present(queue, &modified)
+        }
+        None => present(queue, info),
+    }
+}
