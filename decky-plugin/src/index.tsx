@@ -7,12 +7,14 @@ interface State {
   state: "supported" | "unsupported" | "idle";
   game: string | null;
   enabled: boolean;
+  overlay: boolean;
   real_fps: number | null;
   shown_fps: number | null;
 }
 
 const getState = callable<[], State>("get_state");
 const setEnabled = callable<[enabled: boolean], void>("set_enabled");
+const setOverlay = callable<[visible: boolean], void>("set_overlay");
 
 const Content = function () {
   const [state, setState] = useState<State | null>(null);
@@ -50,6 +52,17 @@ const Content = function () {
           onChange={async (enabled) => {
             await setEnabled(enabled);
             setState({ ...state, enabled });
+          }}
+        />
+      </PanelSectionRow>
+      <PanelSectionRow>
+        <ToggleField
+          label="FPS overlay"
+          description="Real and shown FPS in the corner of the game"
+          checked={state.overlay}
+          onChange={async (visible) => {
+            await setOverlay(visible);
+            setState({ ...state, overlay: visible });
           }}
         />
       </PanelSectionRow>

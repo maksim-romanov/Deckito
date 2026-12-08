@@ -3,7 +3,7 @@
 import os
 import re
 
-PROFILE_KEYS = {"mode": {"off", "dry", "present"}, "real_fps_limit": None}
+PROFILE_KEYS = {"mode": {"off", "dry", "present"}, "real_fps_limit": None, "overlay": {"true", "false"}}
 
 
 def diagnostics_directory(home: str) -> str:

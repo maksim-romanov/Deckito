@@ -57,3 +57,12 @@ def test_game_from_cmdline_skips_runtime_folders(tmp_path):
     proc.mkdir()
     (proc / "cmdline").write_bytes(b"/x/steamapps/common/Proton 9/proton\x00run\x00/x/steamapps/common/Hogwarts Legacy/Game.exe")
     assert profiles.running_game(str(tmp_path)) == "Hogwarts Legacy"
+
+
+def test_overlay_flag_is_a_boolean_key(tmp_path):
+    path = tmp_path / "rdr2.toml"
+    path.write_text("mode = present\n")
+    profiles.write_value(str(path), "overlay", "true")
+    assert profiles.read_profile(str(path))["overlay"] == "true"
+    with pytest.raises(ValueError):
+        profiles.write_value(str(path), "overlay", "yes")
