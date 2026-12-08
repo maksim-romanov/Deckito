@@ -208,8 +208,14 @@ pub(crate) unsafe fn present_scheduled(
     profile: &config::Profile,
 ) -> Option<vk::Result> {
     let last = vk::Result::from_raw(LAST_PRESENT.load(Ordering::Relaxed));
-    if matches!(last, vk::Result::ERROR_OUT_OF_DATE_KHR | vk::Result::ERROR_SURFACE_LOST_KHR | vk::Result::SUBOPTIMAL_KHR) {
-        return Some(last);
+    let mut report = vk::Result::SUCCESS;
+    match last {
+        vk::Result::ERROR_OUT_OF_DATE_KHR | vk::Result::ERROR_SURFACE_LOST_KHR => return Some(last),
+        vk::Result::SUBOPTIMAL_KHR => {
+            LAST_PRESENT.store(0, Ordering::Relaxed);
+            report = last;
+        }
+        _ => {}
     }
     let request = &*info;
     bump(&stats().calls);
@@ -327,7 +333,7 @@ pub(crate) unsafe fn present_scheduled(
         }
         None => presenter.schedule(now, real_job(wait)),
     }
-    Some(vk::Result::SUCCESS)
+    Some(report)
 }
 
 /// Generates the frame between the two newest copies. Returns the semaphore the present must
