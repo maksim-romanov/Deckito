@@ -1,0 +1,17 @@
+[project]
+name = "lab-sota"
+version = "0.0.0"
+description = "Throwaway environment for measuring pretrained interpolation models as a quality ceiling"
+requires-python = ">=3.12"
+dependencies = ["torch", "torchvision", "numpy", "opencv-python-headless", "scikit-image", "gdown", "huggingface_hub", "timm", "einops", "pyyaml", "tqdm", "easydict"]
+[tool.uv]
+package = false
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
