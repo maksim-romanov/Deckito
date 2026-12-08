@@ -51,3 +51,14 @@ def flicker(generated: list[np.ndarray], truth: list[np.ndarray]) -> float:
     return float(np.mean([np.abs((generated[index + 1] - generated[index])
                                  - (truth[index + 1] - truth[index])).mean()
                           for index in range(len(generated) - 1)]))
+
+
+def gradient_error(estimate: np.ndarray, truth: np.ndarray, mask: np.ndarray | None = None) -> float:
+    """Mean absolute difference of luma gradient magnitude: penalises blur and double edges."""
+    def magnitude(image):
+        luma = image[..., 0] * 0.299 + image[..., 1] * 0.587 + image[..., 2] * 0.114
+        gradient_y, gradient_x = np.gradient(luma)
+        return np.hypot(gradient_x, gradient_y)
+
+    difference = np.abs(magnitude(estimate) - magnitude(truth))
+    return float(difference.mean() if mask is None else difference[mask].mean())

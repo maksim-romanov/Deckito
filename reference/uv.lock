@@ -20,6 +20,7 @@ dependencies = [
     { name = "numpy" },
     { name = "opencv-python-headless" },
     { name = "scikit-image" },
+    { name = "scipy" },
 ]
 
 [package.dev-dependencies]
@@ -33,6 +34,7 @@ requires-dist = [
     { name = "numpy" },
     { name = "opencv-python-headless" },
     { name = "scikit-image" },
+    { name = "scipy" },
 ]
 
 [package.metadata.requires-dev]

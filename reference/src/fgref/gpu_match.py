@@ -1,60 +1,99 @@
-"""Compares the GPU output of fg-bench with the numpy mirror on recorded frames.
+"""Gate: GPU output of fg-bench against the numpy mirror on recorded frames.
 
-python -m fgref.gpu_match DUMP_DIR PREVIOUS_FRAME CURRENT_FRAME GPU_OUTPUT.rgba
+python -m fgref.gpu_match DUMP_DIR FIRST_FRAME [FIRST_FRAME ...]    (runs fg-bench, exit code 1 on failure)
+
+The mirror is quantised to 8 bit first, so agreement is judged on the pixel-difference distribution,
+not on mean PSNR (8-bit output alone caps PSNR against a float mirror at about 58.9 dB).
 """
 
-import glob
+import os
+import subprocess
 import sys
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 
+from fgref.dumps import HEIGHT, WIDTH, dump_path, load_frame
 from fgref.mvgen import dilate_by_depth, interpolate
 
-WIDTH, HEIGHT = 1280, 800
+BENCH = Path(__file__).resolve().parents[3] / "target" / "release" / "fg-bench"
+MOLTENVK = {"VK_ICD_FILENAMES": "/opt/homebrew/etc/vulkan/icd.d/MoltenVK_icd.json",
+            "DYLD_LIBRARY_PATH": "/opt/homebrew/lib"}
+
+MAX_FRACTION_OVER_2 = 0.0002
+MAX_FRACTION_OVER_8 = 0.00001
+MAX_MEAN_ABSOLUTE = 0.05
+MIN_MOTION = 2.0
 
 
-def decode_b10g11r11(raw: np.ndarray) -> np.ndarray:
-    packed = raw.view(np.uint32).reshape(HEIGHT, WIDTH)
+@dataclass
+class Agreement:
+    fraction_over_2: float
+    fraction_over_8: float
+    mean_absolute: float
+    psnr: float
 
-    def channel(bits, mantissa, exponent):
-        fraction = (bits & ((1 << mantissa) - 1)).astype(np.float32)
-        biased = ((bits >> mantissa) & ((1 << exponent) - 1)).astype(np.int32)
-        return np.where(biased == 0, fraction / (1 << mantissa) * 2.0 ** -14,
-                        (1 + fraction / (1 << mantissa)) * 2.0 ** (biased - 15))
+    def passes(self) -> bool:
+        return (self.fraction_over_2 <= MAX_FRACTION_OVER_2 and self.fraction_over_8 <= MAX_FRACTION_OVER_8
+                and self.mean_absolute <= MAX_MEAN_ABSOLUTE)
 
-    return np.stack([channel(packed & 0x7FF, 6, 5), channel((packed >> 11) & 0x7FF, 6, 5),
-                     channel((packed >> 22) & 0x3FF, 5, 5)], axis=-1).astype(np.float32)
-
-
-def load(directory: str, frame: str):
-    def raw(pattern):
-        return np.fromfile(glob.glob(f"{directory}/dump-{frame}-{pattern}.raw")[0], dtype=np.uint8)
-
-    hudless = decode_b10g11r11(raw("img11523_*"))
-    velocity = raw("img11393_*").view(np.float16).reshape(HEIGHT, WIDTH, 2).astype(np.float32)
-    presented = raw("swapchain").reshape(HEIGHT, WIDTH, 4)[..., [2, 1, 0]].astype(np.float32) / 255
-    return hudless, velocity, presented
+    def describe(self) -> str:
+        return (f">2/255: {100 * self.fraction_over_2:.3f}%  >8/255: {100 * self.fraction_over_8:.4f}%  "
+                f"mean {self.mean_absolute:.3f}/255  PSNR {self.psnr:.2f} dB")
 
 
-def depth(directory: str, frame: str) -> np.ndarray:
-    path = glob.glob(f"{directory}/dump-{frame}-img71_*.raw")[0]
-    return np.fromfile(path, dtype=np.float32).reshape(HEIGHT, WIDTH)
+def quantise(image: np.ndarray) -> np.ndarray:
+    return np.round(np.clip(image, 0.0, 1.0) * 255.0) / 255.0
+
+
+def mirror_output(directory: str, first: int, flow_scale: float = 1.0, **options) -> np.ndarray:
+    previous = load_frame(directory, first)
+    current = load_frame(directory, first + 1)
+    flow = dilate_by_depth(current["velocity"], current["depth"], 2) * flow_scale
+    return quantise(interpolate(previous["color"], current["color"], current["presented"], flow,
+                                depth_previous=previous["depth"], depth_current=current["depth"], **options))
+
+
+def agreement(actual: np.ndarray, expected: np.ndarray) -> Agreement:
+    difference = np.abs(actual - expected)
+    worst = difference.max(axis=-1)
+    mse = float(np.mean(difference ** 2))
+    return Agreement(float((worst > 2 / 255).mean()), float((worst > 8 / 255).mean()),
+                     float(difference.mean() * 255), 10 * np.log10(1 / max(mse, 1e-12)))
+
+
+def bench_output(directory: str, first: int) -> np.ndarray:
+    with tempfile.TemporaryDirectory() as scratch:
+        output = Path(scratch) / "output.rgba"
+        second = first + 1
+        command = [str(BENCH),
+                   "--previous", dump_path(directory, first, "copy_hudless"),
+                   "--current", dump_path(directory, second, "copy_hudless"),
+                   "--velocity", dump_path(directory, second, "copy_velocity"),
+                   "--presented", dump_path(directory, second, "swapchain"),
+                   "--depth-previous", dump_path(directory, first, "copy_depth"),
+                   "--depth-current", dump_path(directory, second, "copy_depth"),
+                   "--output", str(output), "--iterations", "1"]
+        subprocess.run(command, check=True, capture_output=True, env={**os.environ, **MOLTENVK})
+        return np.fromfile(output, dtype=np.uint8).reshape(HEIGHT, WIDTH, 4)[..., :3].astype(np.float32) / 255
+
+
+def mean_motion(directory: str, first: int) -> float:
+    return float(np.abs(load_frame(directory, first + 1)["velocity"]).mean())
 
 
 def main() -> None:
-    directory, first, second, gpu_path = sys.argv[1:5]
-    previous, _, _ = load(directory, first)
-    current, velocity, presented = load(directory, second)
-    depth_current = depth(directory, second)
-    flow = dilate_by_depth(velocity, depth_current, 2)
-    expected = interpolate(previous, current, presented, flow, depth_previous=depth(directory, first),
-                           depth_current=depth_current)
-    gpu = np.fromfile(gpu_path, dtype=np.uint8).reshape(HEIGHT, WIDTH, 4)[..., :3].astype(np.float32) / 255
-    difference = np.abs(gpu - expected)
-    print(f"max abs difference {difference.max() * 255:.1f}/255, mean {difference.mean() * 255:.4f}/255")
-    print(f"pixels differing by more than 2/255: {100 * (difference.max(axis=-1) > 2 / 255).mean():.3f}%")
-    mse = np.mean((gpu - expected) ** 2)
-    print(f"PSNR of GPU against the numpy mirror: {10 * np.log10(1 / max(mse, 1e-12)):.2f} dB")
+    directory = sys.argv[1]
+    failed = False
+    for first in map(int, sys.argv[2:]):
+        result = agreement(bench_output(directory, first), mirror_output(directory, first))
+        motion = mean_motion(directory, first)
+        weak = "" if motion >= MIN_MOTION else f"  (motion {motion:.1f} px: too static, flow errors stay hidden)"
+        print(f"{first}: {'PASS' if result.passes() else 'FAIL'}  {result.describe()}{weak}")
+        failed |= not result.passes()
+    sys.exit(1 if failed else 0)
 
 
 if __name__ == "__main__":

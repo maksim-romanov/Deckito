@@ -7,7 +7,8 @@ import cv2
 import numpy as np
 
 from fgref.mvgen import _sample, _smoothstep, chain_velocity, dilate_by_depth
-from fgref.triplet_eval import load, psnr
+from fgref.dumps import load_frame as load
+from fgref.triplet_eval import psnr
 
 
 def _luma(image: np.ndarray) -> np.ndarray:
