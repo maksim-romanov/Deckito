@@ -1,0 +1,473 @@
+//! Runs the fg-gpu passes on the layer's queue for the frame that was just copied.
+
+use crate::config::Profile;
+use crate::store::{Store, INPUTS};
+use ash::vk;
+use std::time::Duration;
+
+const FENCE_TIMEOUT_NS: u64 = 200_000_000;
+
+pub struct Generator {
+    pub store_id: u64,
+    frame_gen: fg_gpu::FrameGen,
+    pool: vk::CommandPool,
+    command_buffer: vk::CommandBuffer,
+    fence: vk::Fence,
+    semaphore: vk::Semaphore,
+    queries: vk::QueryPool,
+    submitted: bool,
+    output: vk::Image,
+    output_memory: vk::DeviceMemory,
+    output_view: vk::ImageView,
+    slot_views: Vec<[vk::ImageView; INPUTS]>,
+    swapchain_view: Option<vk::ImageView>,
+    extent: vk::Extent2D,
+    blit_buffer: vk::CommandBuffer,
+    blit_fence: vk::Fence,
+    blit_submitted: bool,
+    pairs: [[vk::Semaphore; 2]; 3],
+    next_pair: usize,
+    acquires: [vk::Semaphore; 3],
+    next_acquire: usize,
+    pub gpu_nanos: f64,
+    pub gpu_count: u64,
+}
+
+fn describe(error: vk::Result) -> String {
+    format!("{error:?}")
+}
+
+pub fn gpu_config(profile: &Profile) -> fg_gpu::Config {
+    fg_gpu::Config {
+        radius: profile.radius,
+        consistency_low: profile.consistency_low,
+        consistency_high: profile.consistency_high,
+        hud_threshold: profile.hud_threshold,
+        occlusion_low: profile.occlusion_low,
+        occlusion_high: profile.occlusion_high,
+    }
+}
+
+unsafe fn create_view(
+    device: &ash::Device,
+    image: vk::Image,
+    format: vk::Format,
+    aspect: vk::ImageAspectFlags,
+) -> Result<vk::ImageView, String> {
+    device
+        .create_image_view(
+            &vk::ImageViewCreateInfo::default()
+                .image(image)
+                .view_type(vk::ImageViewType::TYPE_2D)
+                .format(format)
+                .subresource_range(vk::ImageSubresourceRange::default().aspect_mask(aspect).level_count(1).layer_count(1)),
+            None,
+        )
+        .map_err(describe)
+}
+
+impl Generator {
+    pub unsafe fn new(
+        device: &ash::Device,
+        memory: &vk::PhysicalDeviceMemoryProperties,
+        family: u32,
+        store: &Store,
+    ) -> Result<Generator, String> {
+        let frame_gen = fg_gpu::FrameGen::new(device, memory, store.extent)?;
+        let mut generator = Generator {
+            store_id: store.id,
+            frame_gen,
+            pool: vk::CommandPool::null(),
+            command_buffer: vk::CommandBuffer::null(),
+            fence: vk::Fence::null(),
+            semaphore: vk::Semaphore::null(),
+            queries: vk::QueryPool::null(),
+            submitted: false,
+            output: vk::Image::null(),
+            output_memory: vk::DeviceMemory::null(),
+            output_view: vk::ImageView::null(),
+            slot_views: Vec::new(),
+            swapchain_view: None,
+            extent: store.extent,
+            blit_buffer: vk::CommandBuffer::null(),
+            blit_fence: vk::Fence::null(),
+            blit_submitted: false,
+            pairs: [[vk::Semaphore::null(); 2]; 3],
+            next_pair: 0,
+            acquires: [vk::Semaphore::null(); 3],
+            next_acquire: 0,
+            gpu_nanos: 0.0,
+            gpu_count: 0,
+        };
+        if let Err(error) = generator.create_resources(device, memory, family, store) {
+            generator.destroy(device);
+            return Err(error);
+        }
+        Ok(generator)
+    }
+
+    unsafe fn create_resources(
+        &mut self,
+        device: &ash::Device,
+        memory: &vk::PhysicalDeviceMemoryProperties,
+        family: u32,
+        store: &Store,
+    ) -> Result<(), String> {
+        self.pool = device
+            .create_command_pool(
+                &vk::CommandPoolCreateInfo::default()
+                    .queue_family_index(family)
+                    .flags(vk::CommandPoolCreateFlags::RESET_COMMAND_BUFFER),
+                None,
+            )
+            .map_err(describe)?;
+        self.command_buffer = device
+            .allocate_command_buffers(
+                &vk::CommandBufferAllocateInfo::default()
+                    .command_pool(self.pool)
+                    .level(vk::CommandBufferLevel::PRIMARY)
+                    .command_buffer_count(1),
+            )
+            .map_err(describe)?[0];
+        self.blit_buffer = device
+            .allocate_command_buffers(
+                &vk::CommandBufferAllocateInfo::default()
+                    .command_pool(self.pool)
+                    .level(vk::CommandBufferLevel::PRIMARY)
+                    .command_buffer_count(1),
+            )
+            .map_err(describe)?[0];
+        self.blit_fence = device.create_fence(&vk::FenceCreateInfo::default(), None).map_err(describe)?;
+        for semaphore in self.acquires.iter_mut() {
+            *semaphore = device.create_semaphore(&vk::SemaphoreCreateInfo::default(), None).map_err(describe)?;
+        }
+        for pair in self.pairs.iter_mut() {
+            for semaphore in pair.iter_mut() {
+                *semaphore = device.create_semaphore(&vk::SemaphoreCreateInfo::default(), None).map_err(describe)?;
+            }
+        }
+        self.fence = device.create_fence(&vk::FenceCreateInfo::default(), None).map_err(describe)?;
+        self.semaphore = device.create_semaphore(&vk::SemaphoreCreateInfo::default(), None).map_err(describe)?;
+        self.queries = device
+            .create_query_pool(&vk::QueryPoolCreateInfo::default().query_type(vk::QueryType::TIMESTAMP).query_count(2), None)
+            .map_err(describe)?;
+
+        self.output = device
+            .create_image(
+                &vk::ImageCreateInfo::default()
+                    .image_type(vk::ImageType::TYPE_2D)
+                    .format(vk::Format::R8G8B8A8_UNORM)
+                    .extent(vk::Extent3D { width: store.extent.width, height: store.extent.height, depth: 1 })
+                    .mip_levels(1)
+                    .array_layers(1)
+                    .samples(vk::SampleCountFlags::TYPE_1)
+                    .tiling(vk::ImageTiling::OPTIMAL)
+                    .usage(vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::TRANSFER_SRC)
+                    .initial_layout(vk::ImageLayout::UNDEFINED),
+                None,
+            )
+            .map_err(describe)?;
+        let requirements = device.get_image_memory_requirements(self.output);
+        let memory_type = (0..memory.memory_type_count)
+            .find(|&index| {
+                requirements.memory_type_bits & (1 << index) != 0
+                    && memory.memory_types[index as usize].property_flags.contains(vk::MemoryPropertyFlags::DEVICE_LOCAL)
+            })
+            .ok_or("no device local memory")?;
+        self.output_memory = device
+            .allocate_memory(
+                &vk::MemoryAllocateInfo::default().allocation_size(requirements.size).memory_type_index(memory_type),
+                None,
+            )
+            .map_err(describe)?;
+        device.bind_image_memory(self.output, self.output_memory, 0).map_err(describe)?;
+        self.output_view =
+            create_view(device, self.output, vk::Format::R8G8B8A8_UNORM, vk::ImageAspectFlags::COLOR)?;
+
+        for slot in 0..crate::store::SLOTS {
+            let images = store.images_of_slot(slot);
+            let mut views = [vk::ImageView::null(); INPUTS];
+            for input in 0..INPUTS {
+                let aspect = if input == 1 { vk::ImageAspectFlags::DEPTH } else { vk::ImageAspectFlags::COLOR };
+                views[input] = create_view(device, images[input], store.formats[input], aspect)?;
+            }
+            self.slot_views.push(views);
+        }
+        Ok(())
+    }
+
+    pub fn next_acquire_semaphore(&mut self) -> vk::Semaphore {
+        let semaphore = self.acquires[self.next_acquire];
+        self.next_acquire = (self.next_acquire + 1) % self.acquires.len();
+        semaphore
+    }
+
+    pub fn output_image(&self) -> vk::Image {
+        self.output
+    }
+
+    /// Records and submits generation of the frame between the two newest copies. The
+    /// returned semaphore replaces `wait` as what the present must wait on.
+    #[allow(clippy::too_many_arguments)]
+    pub unsafe fn generate(
+        &mut self,
+        device: &ash::Device,
+        timestamp_period: f32,
+        queue: vk::Queue,
+        store: &Store,
+        swapchain_image: vk::Image,
+        swapchain_format: vk::Format,
+        wait: vk::Semaphore,
+        t: f32,
+        profile: &Profile,
+    ) -> Result<vk::Semaphore, String> {
+        let current_slot = store.last_written.ok_or("nothing copied")?;
+        let previous_slot = store.previous_slot().ok_or("no previous frame")?;
+
+        if self.blit_submitted {
+            device.wait_for_fences(&[self.blit_fence], true, FENCE_TIMEOUT_NS).map_err(describe)?;
+            device.reset_fences(&[self.blit_fence]).map_err(describe)?;
+            self.blit_submitted = false;
+        }
+        if self.submitted {
+            device.wait_for_fences(&[self.fence], true, FENCE_TIMEOUT_NS).map_err(describe)?;
+            device.reset_fences(&[self.fence]).map_err(describe)?;
+            self.submitted = false;
+            let mut stamps = [0u64; 2];
+            if device
+                .get_query_pool_results(self.queries, 0, &mut stamps, vk::QueryResultFlags::TYPE_64)
+                .is_ok()
+            {
+                self.gpu_nanos += stamps[1].saturating_sub(stamps[0]) as f64 * timestamp_period as f64;
+                self.gpu_count += 1;
+            }
+        }
+        if let Some(view) = self.swapchain_view.take() {
+            device.destroy_image_view(view, None);
+        }
+        let presented = create_view(device, swapchain_image, swapchain_format, vk::ImageAspectFlags::COLOR)?;
+        self.swapchain_view = Some(presented);
+
+        let previous = self.slot_views[previous_slot];
+        let current = self.slot_views[current_slot];
+        self.frame_gen.bind(
+            device,
+            &fg_gpu::Inputs {
+                previous: previous[2],
+                current: current[2],
+                velocity: current[0],
+                presented,
+                depth_previous: previous[1],
+                depth_current: current[1],
+                depth_layout: vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL,
+                output: self.output_view,
+            },
+        );
+
+        let command_buffer = self.command_buffer;
+        device
+            .begin_command_buffer(
+                command_buffer,
+                &vk::CommandBufferBeginInfo::default().flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT),
+            )
+            .map_err(describe)?;
+        let color = vk::ImageSubresourceRange::default().aspect_mask(vk::ImageAspectFlags::COLOR).level_count(1).layer_count(1);
+        let barrier = |image: vk::Image, old: vk::ImageLayout, new: vk::ImageLayout, from: vk::AccessFlags, to: vk::AccessFlags| {
+            vk::ImageMemoryBarrier::default()
+                .src_access_mask(from)
+                .dst_access_mask(to)
+                .old_layout(old)
+                .new_layout(new)
+                .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+                .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+                .image(image)
+                .subresource_range(color)
+        };
+        let before = [
+            barrier(
+                swapchain_image, vk::ImageLayout::PRESENT_SRC_KHR, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                vk::AccessFlags::MEMORY_WRITE, vk::AccessFlags::SHADER_READ,
+            ),
+            barrier(
+                self.output, vk::ImageLayout::UNDEFINED, vk::ImageLayout::GENERAL,
+                vk::AccessFlags::empty(), vk::AccessFlags::SHADER_WRITE,
+            ),
+        ];
+        device.cmd_reset_query_pool(command_buffer, self.queries, 0, 2);
+        device.cmd_pipeline_barrier(
+            command_buffer, vk::PipelineStageFlags::ALL_COMMANDS, vk::PipelineStageFlags::COMPUTE_SHADER,
+            vk::DependencyFlags::empty(), &[], &[], &before,
+        );
+        device.cmd_write_timestamp(command_buffer, vk::PipelineStageFlags::COMPUTE_SHADER, self.queries, 0);
+        self.frame_gen.record(device, command_buffer, t, &gpu_config(profile));
+        device.cmd_write_timestamp(command_buffer, vk::PipelineStageFlags::COMPUTE_SHADER, self.queries, 1);
+        let after = barrier(
+            swapchain_image, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL, vk::ImageLayout::PRESENT_SRC_KHR,
+            vk::AccessFlags::SHADER_READ, vk::AccessFlags::empty(),
+        );
+        device.cmd_pipeline_barrier(
+            command_buffer, vk::PipelineStageFlags::COMPUTE_SHADER, vk::PipelineStageFlags::BOTTOM_OF_PIPE,
+            vk::DependencyFlags::empty(), &[], &[], &[after],
+        );
+        device.end_command_buffer(command_buffer).map_err(describe)?;
+
+        let waits = [wait];
+        let stages = [vk::PipelineStageFlags::ALL_COMMANDS];
+        let buffers = [command_buffer];
+        let signals = [self.semaphore];
+        let submit = vk::SubmitInfo::default()
+            .wait_semaphores(&waits)
+            .wait_dst_stage_mask(&stages)
+            .command_buffers(&buffers)
+            .signal_semaphores(&signals);
+        device.queue_submit(queue, &[submit], self.fence).map_err(describe)?;
+        self.submitted = true;
+        Ok(self.semaphore)
+    }
+
+    /// Copies the generated frame into an acquired swapchain image. Returns two semaphores,
+    /// both signalled when the copy is done: one for presenting the generated image, one for
+    /// presenting the real frame afterwards.
+    pub unsafe fn blit_to(
+        &mut self,
+        device: &ash::Device,
+        queue: vk::Queue,
+        target: vk::Image,
+        acquired: vk::Semaphore,
+        wait: vk::Semaphore,
+    ) -> Result<[vk::Semaphore; 2], String> {
+        let command_buffer = self.blit_buffer;
+        device
+            .begin_command_buffer(
+                command_buffer,
+                &vk::CommandBufferBeginInfo::default().flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT),
+            )
+            .map_err(describe)?;
+        let color = vk::ImageSubresourceRange::default().aspect_mask(vk::ImageAspectFlags::COLOR).level_count(1).layer_count(1);
+        let barrier = |image: vk::Image, old: vk::ImageLayout, new: vk::ImageLayout, from: vk::AccessFlags, to: vk::AccessFlags| {
+            vk::ImageMemoryBarrier::default()
+                .src_access_mask(from)
+                .dst_access_mask(to)
+                .old_layout(old)
+                .new_layout(new)
+                .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+                .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+                .image(image)
+                .subresource_range(color)
+        };
+        let before = [
+            barrier(
+                self.output, vk::ImageLayout::GENERAL, vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                vk::AccessFlags::SHADER_WRITE, vk::AccessFlags::TRANSFER_READ,
+            ),
+            barrier(
+                target, vk::ImageLayout::UNDEFINED, vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                vk::AccessFlags::empty(), vk::AccessFlags::TRANSFER_WRITE,
+            ),
+        ];
+        device.cmd_pipeline_barrier(
+            command_buffer, vk::PipelineStageFlags::ALL_COMMANDS, vk::PipelineStageFlags::TRANSFER,
+            vk::DependencyFlags::empty(), &[], &[], &before,
+        );
+        let corner = vk::Offset3D { x: self.extent.width as i32, y: self.extent.height as i32, z: 1 };
+        let layers = vk::ImageSubresourceLayers::default().aspect_mask(vk::ImageAspectFlags::COLOR).layer_count(1);
+        let region = vk::ImageBlit::default()
+            .src_subresource(layers)
+            .src_offsets([vk::Offset3D::default(), corner])
+            .dst_subresource(layers)
+            .dst_offsets([vk::Offset3D::default(), corner]);
+        device.cmd_blit_image(
+            command_buffer, self.output, vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+            target, vk::ImageLayout::TRANSFER_DST_OPTIMAL, &[region], vk::Filter::NEAREST,
+        );
+        let after = [
+            barrier(
+                self.output, vk::ImageLayout::TRANSFER_SRC_OPTIMAL, vk::ImageLayout::GENERAL,
+                vk::AccessFlags::TRANSFER_READ, vk::AccessFlags::empty(),
+            ),
+            barrier(
+                target, vk::ImageLayout::TRANSFER_DST_OPTIMAL, vk::ImageLayout::PRESENT_SRC_KHR,
+                vk::AccessFlags::TRANSFER_WRITE, vk::AccessFlags::empty(),
+            ),
+        ];
+        device.cmd_pipeline_barrier(
+            command_buffer, vk::PipelineStageFlags::TRANSFER, vk::PipelineStageFlags::BOTTOM_OF_PIPE,
+            vk::DependencyFlags::empty(), &[], &[], &after,
+        );
+        device.end_command_buffer(command_buffer).map_err(describe)?;
+
+        let pair = self.pairs[self.next_pair];
+        let waits = [wait, acquired];
+        let stages = [vk::PipelineStageFlags::ALL_COMMANDS, vk::PipelineStageFlags::TRANSFER];
+        let buffers = [command_buffer];
+        let submit = vk::SubmitInfo::default()
+            .wait_semaphores(&waits)
+            .wait_dst_stage_mask(&stages)
+            .command_buffers(&buffers)
+            .signal_semaphores(&pair);
+        device.queue_submit(queue, &[submit], self.blit_fence).map_err(describe)?;
+        self.blit_submitted = true;
+        self.next_pair = (self.next_pair + 1) % self.pairs.len();
+        Ok(pair)
+    }
+
+    pub fn average_gpu(&self) -> Option<Duration> {
+        (self.gpu_count > 0).then(|| Duration::from_nanos((self.gpu_nanos / self.gpu_count as f64) as u64))
+    }
+
+    pub unsafe fn destroy(&mut self, device: &ash::Device) {
+        if self.submitted {
+            let _ = device.wait_for_fences(&[self.fence], true, FENCE_TIMEOUT_NS);
+        }
+        if self.blit_submitted {
+            let _ = device.wait_for_fences(&[self.blit_fence], true, FENCE_TIMEOUT_NS);
+        }
+        self.frame_gen.destroy(device);
+        for semaphore in self.acquires {
+            if semaphore != vk::Semaphore::null() {
+                device.destroy_semaphore(semaphore, None);
+            }
+        }
+        for pair in self.pairs {
+            for semaphore in pair {
+                if semaphore != vk::Semaphore::null() {
+                    device.destroy_semaphore(semaphore, None);
+                }
+            }
+        }
+        if self.blit_fence != vk::Fence::null() {
+            device.destroy_fence(self.blit_fence, None);
+        }
+        if let Some(view) = self.swapchain_view.take() {
+            device.destroy_image_view(view, None);
+        }
+        for views in self.slot_views.drain(..) {
+            for view in views {
+                if view != vk::ImageView::null() {
+                    device.destroy_image_view(view, None);
+                }
+            }
+        }
+        if self.output_view != vk::ImageView::null() {
+            device.destroy_image_view(self.output_view, None);
+        }
+        if self.output != vk::Image::null() {
+            device.destroy_image(self.output, None);
+        }
+        if self.output_memory != vk::DeviceMemory::null() {
+            device.free_memory(self.output_memory, None);
+        }
+        if self.queries != vk::QueryPool::null() {
+            device.destroy_query_pool(self.queries, None);
+        }
+        if self.semaphore != vk::Semaphore::null() {
+            device.destroy_semaphore(self.semaphore, None);
+        }
+        if self.fence != vk::Fence::null() {
+            device.destroy_fence(self.fence, None);
+        }
+        if self.pool != vk::CommandPool::null() {
+            device.destroy_command_pool(self.pool, None);
+        }
+    }
+}

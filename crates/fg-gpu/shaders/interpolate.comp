@@ -1,0 +1,65 @@
+#version 450
+
+// Builds the frame at time t between the previous (t = 0) and current (t = 1) frame from
+// the per-pixel flow (current -> previous), then restores HUD pixels from the real frame.
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uPrevious;
+layout(set = 0, binding = 1) uniform sampler2D uCurrent;
+layout(set = 0, binding = 2) uniform sampler2D uPresented;
+layout(set = 0, binding = 3) uniform sampler2D uFlow;
+layout(set = 0, binding = 4, rgba8) uniform writeonly image2D uOutput;
+layout(set = 0, binding = 5) uniform sampler2D uDepthPrevious;
+layout(set = 0, binding = 6) uniform sampler2D uDepthCurrent;
+
+layout(push_constant) uniform Params {
+    ivec2 size;
+    float t;
+    float consistencyLow;
+    float consistencyHigh;
+    float hudThreshold;
+    float occlusionLow;
+    float occlusionHigh;
+} params;
+
+vec2 flowAt(vec2 position) {
+    const ivec2 pixel = clamp(ivec2(floor(position + 0.5)), ivec2(0), params.size - 1);
+    return texelFetch(uFlow, pixel, 0).rg;
+}
+
+void main() {
+    const ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(pixel, params.size))) {
+        return;
+    }
+    const vec2 inverseSize = 1.0 / vec2(params.size);
+    const vec2 here = vec2(pixel);
+
+    const vec2 first = flowAt(here);
+    const vec2 flow = flowAt(here - (1.0 - params.t) * first);
+
+    const vec3 fromPrevious = texture(uPrevious, (here + params.t * flow + 0.5) * inverseSize).rgb;
+    const vec3 fromCurrent = texture(uCurrent, (here - (1.0 - params.t) * flow + 0.5) * inverseSize).rgb;
+    const vec3 currentHere = texelFetch(uCurrent, pixel, 0).rgb;
+
+    const float disagreement = max(max(abs(fromPrevious.r - fromCurrent.r),
+                                       abs(fromPrevious.g - fromCurrent.g)),
+                                   abs(fromPrevious.b - fromCurrent.b));
+    const float fallback = smoothstep(params.consistencyLow, params.consistencyHigh, disagreement);
+    const vec2 previousPosition = here + params.t * flow;
+    const vec2 currentPosition = here - (1.0 - params.t) * flow;
+    const float depthPrevious = texture(uDepthPrevious, (previousPosition + 0.5) * inverseSize).r;
+    const float depthCurrent = texture(uDepthCurrent, (currentPosition + 0.5) * inverseSize).r;
+    const float mismatch = abs(depthCurrent - depthPrevious) / max(max(depthCurrent, depthPrevious), 1e-7);
+    const float occluded = smoothstep(params.occlusionLow, params.occlusionHigh, mismatch);
+    const vec3 warped = mix(mix(fromPrevious, fromCurrent, params.t), fromCurrent, occluded);
+    const vec3 generated = mix(warped, fromCurrent, fallback);
+
+    const vec3 presented = texelFetch(uPresented, pixel, 0).rgb;
+    const vec3 expected = clamp(currentHere, 0.0, 1.0);
+    const float difference = max(max(abs(presented.r - expected.r), abs(presented.g - expected.g)),
+                                 abs(presented.b - expected.b));
+    const vec3 result = difference > params.hudThreshold ? presented : generated;
+    imageStore(uOutput, pixel, vec4(result, 1.0));
+}
