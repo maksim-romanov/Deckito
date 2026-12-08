@@ -42,6 +42,17 @@ impl Default for Profile {
     }
 }
 
+/// `explicit` (DECKFG_PROFILE) wins; otherwise the profile is named after the running executable,
+/// so a process without its own profile file runs with the layer off.
+pub fn profile_path(explicit: Option<String>, home: &str, process_name: &str) -> PathBuf {
+    if let Some(path) = explicit {
+        return PathBuf::from(path);
+    }
+    let stem = process_name.trim().rsplit_once('.').map_or(process_name.trim(), |(stem, _)| stem).to_lowercase();
+    let stem = if stem.is_empty() { "unknown".to_string() } else { stem };
+    PathBuf::from(format!("{home}/.config/deck-framegen/profiles/{stem}.toml"))
+}
+
 impl Profile {
     pub fn parse(text: &str) -> Result<Profile, String> {
         let mut profile = Profile::default();
@@ -118,6 +129,17 @@ impl ProfileFile {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn profile_is_named_after_the_executable() {
+        let path = |explicit: Option<&str>, name: &str| {
+            super::profile_path(explicit.map(String::from), "/home/deck", name).to_string_lossy().into_owned()
+        };
+        assert_eq!(path(None, "RDR2.exe"), "/home/deck/.config/deck-framegen/profiles/rdr2.toml");
+        assert_eq!(path(None, "HogwartsLegacy.exe\n"), "/home/deck/.config/deck-framegen/profiles/hogwartslegacy.toml");
+        assert_eq!(path(None, ""), "/home/deck/.config/deck-framegen/profiles/unknown.toml");
+        assert_eq!(path(Some("/tmp/custom.toml"), "RDR2.exe"), "/tmp/custom.toml");
+    }
+
     use super::*;
 
     #[test]

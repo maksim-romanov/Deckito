@@ -71,11 +71,9 @@ pub(crate) fn profile() -> config::Profile {
     let mut state = lock();
     let refresh = state.frame % 60 == 0;
     let file = state.profile.get_or_insert_with(|| {
-        let path = std::env::var("DECKFG_PROFILE").ok().map(std::path::PathBuf::from).unwrap_or_else(|| {
-            let home = std::env::var("HOME").unwrap_or_default();
-            std::path::PathBuf::from(format!("{home}/.config/deck-framegen/profiles/rdr2.toml"))
-        });
-        config::ProfileFile::new(path)
+        let home = std::env::var("HOME").unwrap_or_default();
+        let process_name = std::fs::read_to_string("/proc/self/comm").unwrap_or_default();
+        config::ProfileFile::new(config::profile_path(std::env::var("DECKFG_PROFILE").ok(), &home, &process_name))
     });
     if refresh {
         file.refresh();
