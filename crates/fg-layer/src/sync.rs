@@ -14,6 +14,19 @@ pub(crate) static PRESENT_ACTIVE: AtomicBool = AtomicBool::new(false);
 
 pub(crate) static LAST_PRESENT: AtomicI32 = AtomicI32::new(0);
 
+/// Switches the queue lock on or off. Switching off first runs `flush`, so no queued present is
+/// still using the queue without the lock once the game's threads stop taking it.
+pub(crate) fn set_present_active(active: bool, flush: impl FnOnce()) {
+    set_flag_flushing(&PRESENT_ACTIVE, active, flush);
+}
+
+fn set_flag_flushing(flag: &AtomicBool, active: bool, flush: impl FnOnce()) {
+    if !active && flag.load(Ordering::Relaxed) {
+        flush();
+    }
+    flag.store(active, Ordering::Relaxed);
+}
+
 pub(crate) fn queue_guard() -> Option<MutexGuard<'static, ()>> {
     PRESENT_ACTIVE
         .load(Ordering::Relaxed)
@@ -112,4 +125,20 @@ pub(crate) unsafe extern "system" fn acquire_next_image2(
         let _guard = queue_guard();
         function(device, &polled, index)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn leaving_present_flushes_before_the_lock_is_dropped() {
+        let flag = AtomicBool::new(false);
+        set_flag_flushing(&flag, true, || panic!("entering must not flush"));
+        let mut observed = None;
+        set_flag_flushing(&flag, false, || observed = Some(flag.load(Ordering::Relaxed)));
+        assert_eq!(observed, Some(true));
+        assert!(!flag.load(Ordering::Relaxed));
+        set_flag_flushing(&flag, false, || panic!("already off, nothing to flush"));
+    }
 }

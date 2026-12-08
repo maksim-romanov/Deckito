@@ -86,10 +86,11 @@ pub(crate) fn profile() -> config::Profile {
         file.refresh();
     }
     let current = file.current().clone();
-    PRESENT_ACTIVE.store(current.mode == config::Mode::Present, Ordering::Relaxed);
     if let Some(header) = new_header {
         state.append("layer.log", &header);
     }
+    drop(state);
+    set_present_active(current.mode == config::Mode::Present, crate::lifetime::flush_presents);
     current
 }
 
