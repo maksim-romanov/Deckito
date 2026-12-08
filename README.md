@@ -6,15 +6,15 @@ Goal: fixed 2x frame generation (30 to 60, 45 to 90) that costs as little GPU ti
 
 Per-game profiles (TOML, hot-reloaded) are part of the design; only `rdr2` is planned for now.
 
-Status: structure only. No algorithm is implemented yet.
+Status: working prototype. Dilate and interpolate passes, a Vulkan layer that presents generated frames in RDR2, and an offline bench and numpy mirror that check them.
 
 | Path | Purpose |
 |---|---|
 | `reference/` | CPU reference in Python. The algorithm is designed and verified here first. |
-| `shaders/` | GLSL compute shaders and their checked-in SPIR-V. |
+| `crates/fg-gpu/shaders` | GLSL compute shaders and checked-in SPIR-V (`build.sh` regenerates). |
 | `crates/fg-gpu` | Vulkan compute passes (no game knowledge). |
 | `crates/fg-bench` | Offline runner: per-pass GPU time, quality metrics, power. |
-| `crates/fg-layer` | Implicit Vulkan layer for the game process (built last). |
+| `crates/fg-layer` | Implicit Vulkan layer for the game process. |
 | `docs/` | Architecture, budgets, decisions, roadmap, research notes (Russian). |
 
 ```sh

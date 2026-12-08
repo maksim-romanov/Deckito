@@ -21,7 +21,50 @@ The game renders natively at 1280x800 (no upscaling). Swapchain: MAILBOX, 3 imag
 - Correlation with DIS flow 0.98 (x) and 0.90 (y); median difference 0.33 px.
 - Weak spot: foliage and tree edges (alpha-tested, wind-animated geometry).
 
-## Quality of the motion field (HUD-less colour, warp previous to current, PSNR dB)
+## HUD mask
+
+`|swapchain - HUD-less|` has median 0.0012 (8-bit rounding), HUD pixels are 4-5% of the frame with difference up to 0.3-0.6. The mask is exact and free: take HUD pixels from the real frame, everything else from the interpolated HUD-less frame.
+
+## Caveats
+
+- Image layouts are tracked from barriers and render-pass final layouts; `img11531` (`B8G8R8A8`) read back as garbage, probably compressed/other layout, and is not used.
+- Image serials and ids change between runs; identification must use format, size and pass order.
+
+## Current pipeline and how to reproduce
+
+Passes: `dilate.comp` (per pixel, velocity of the closest surface in a 5x5 depth window) and `interpolate.comp` (two-tap warp at t, fallback to the warped current frame where the two samples disagree, depth occlusion rule, HUD restored by mask). Numpy mirror: `reference/src/fgref/mvgen.py`.
+
+| Check | Command (from `reference/`) |
+|---|---|
+| GPU output against the mirror (distribution gate, moving pairs) | `python -m fgref.gpu_match ../data/diag/142259 5400 8760 9240` |
+| Gate catches injected faults (t, flow sign, flow scale 3%, HUD threshold) | `python -m pytest tests/test_gate.py` |
+| Quality on triplets (direct velocity; `--chained` for the old variant) | `python -m fgref.triplet_eval ../data/diag/108641 7000 9000 11000` |
+
+Gate: after 8-bit quantisation of the mirror, at most 0.02% of pixels differ by more than 2/255, 0.001% by more than 8/255, mean difference at most 0.05/255. Measured on seven live pairs of run 142259: 0.000-0.003%, mean 0.006-0.012/255. Pairs with mean motion under 2 px hide flow errors and are flagged.
+
+## Triplet quality (dumps 108641, one session, three triplets)
+
+Build B from A and C (gap of two real frames, harder than live use). PSNR excludes HUD pixels.
+
+| Frames | Motion | Plain average | Flow | Flow + depth rule |
+|---|---|---|---|---|
+| 7000-7002 | 7 px | 25.90 dB, SSIM 0.451 | 38.90 dB, SSIM 0.951 | 38.89 dB, SSIM 0.951 |
+| 9000-9002 | 20 px | 24.08 dB, SSIM 0.649 | 26.20 dB, SSIM 0.809 | 26.18 dB, SSIM 0.810 |
+| 11000-11002 | 3 px | 29.28 dB, SSIM 0.766 | 39.56 dB, SSIM 0.952 | 39.55 dB, SSIM 0.952 |
+
+Slow and medium motion are near 39 dB. Fast pans are weak. The depth rule changes nothing measurable (at most 0.02 dB); the ghost removal it was introduced for was judged by eye only. Three triplets from one session are not a scene distribution.
+
+## Why older numbers disagreed
+
+The `generated` dumps of runs 108641 and 137963 come from earlier builds of the shader (block refine, then fallback to blend). Comparing them with the current mirror gave 29-48 dB on moving pairs. Run 142259 was dumped by the build whose fallback was the blend; the mirror with that fallback reproduces it at 58.4-58.9 dB (the 8-bit ceiling) on all seven pairs, so the layer path feeds the same data as the dumps.
+
+## Timing and power
+
+Not re-measured for the current build. In-game numbers below are from earlier builds and cover only the two compute passes, not the input copies and the blit.
+
+## Historical (old builds, not reproducible with the current code)
+
+### Motion field with block refine (removed algorithm) (HUD-less colour, warp previous to current, PSNR dB)
 
 | Method | slow pan (10 px/frame) | fast pan (40 px/frame) |
 |---|---|---|
@@ -35,16 +78,7 @@ The game renders natively at 1280x800 (no upscaling). Swapchain: MAILBOX, 3 imag
 
 Game velocity as the search prior gives DIS-medium quality with a tiny search window, so flow estimation stops being the dominant cost. Two frame pairs only; needs more.
 
-## HUD mask
-
-`|swapchain - HUD-less|` has median 0.0012 (8-bit rounding), HUD pixels are 4-5% of the frame with difference up to 0.3-0.6. The mask is exact and free: take HUD pixels from the real frame, everything else from the interpolated HUD-less frame.
-
-## Caveats
-
-- Image layouts are tracked from barriers and render-pass final layouts; `img11531` (`B8G8R8A8`) read back as garbage, probably compressed/other layout, and is not used.
-- Image serials and ids change between runs; identification must use format, size and pass order.
-
-## GPU passes (fg-gpu, measured with fg-bench on the Deck, no game running)
+### GPU passes of the block-refine build (fg-gpu, measured with fg-bench on the Deck, no game running)
 
 Two compute passes: `refine.comp` (game velocity as prior, integer SAD search over a shared-memory tile plus parabola subpixel, one vector per 8x8 block) and `interpolate.comp` (two-tap warp at time t, consistency fallback to blend, HUD restored from the presented frame by mask). Numpy mirror: `reference/src/fgref/mvgen.py`; GPU against mirror: 51.5 dB, 0.13% of pixels differ by more than 2/255.
 
@@ -60,7 +94,7 @@ Power while the passes ran back to back: APU 15 W at 1600 MHz against 3 W idle. 
 
 Not done yet: depth-aware occlusion handling, triplet ground truth for quality, presenting the generated frame from the layer.
 
-## Depth rule for occlusions
+### Depth rule (first version)
 
 When the depth at the previous-frame sample differs from the depth at the current-frame sample by more than 10-30% (relative, smoothstep), only the current sample is used. Depth is reverse-Z, so the relative difference needs no near-plane value. On the fast-pan pair 0.8% of pixels change and the blocky ghosts around a standing person disappear (checked by eye, no ground truth yet).
 
@@ -68,7 +102,7 @@ Deck, with the depth rule: radius 1 0.82 ms, radius 2 1.08 ms per generated fram
 
 Next data to record: three consecutive frames (copy of velocity, depth, HUD-less colour and swapchain for N-1, N, N+1) so the middle frame is real ground truth. `~/.config/deck-framegen/dump_frames` on the Deck is set to 7000-7002, 9000-9002, 11000-11002.
 
-## In-game dry run (layer generating, not presenting), 2026-12-08
+### In-game dry run (layer generating, not presenting), 2026-12-08
 
 Generation GPU time in the game: 1.25-1.30 ms average per frame (radius 2, with depth rule); input copy 0.28 ms CPU. No errors, game stable.
 
