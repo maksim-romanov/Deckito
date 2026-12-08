@@ -82,6 +82,30 @@ pub(crate) unsafe fn erase(address: usize) -> unsafe extern "system" fn() {
     transmute(address)
 }
 
+#[repr(C)]
+struct DlInfo {
+    file_name: *const c_char,
+    base: *mut c_void,
+    symbol_name: *const c_char,
+    symbol_address: *mut c_void,
+}
+
+extern "C" {
+    fn dladdr(address: *const c_void, info: *mut DlInfo) -> i32;
+}
+
+/// Name of the shared object that contains `address`, for logging which layer sits below this one.
+pub(crate) fn library_of(address: usize) -> String {
+    let mut info = DlInfo { file_name: std::ptr::null(), base: std::ptr::null_mut(), symbol_name: std::ptr::null(),
+        symbol_address: std::ptr::null_mut() };
+    unsafe {
+        if dladdr(address as *const c_void, &mut info) != 0 && !info.file_name.is_null() {
+            return CStr::from_ptr(info.file_name).to_string_lossy().into_owned();
+        }
+    }
+    "unknown".into()
+}
+
 pub(crate) unsafe extern "system" fn create_instance(
     info: *const vk::InstanceCreateInfo<'_>,
     allocator: *const vk::AllocationCallbacks<'_>,
@@ -120,6 +144,8 @@ pub(crate) unsafe extern "system" fn create_device(
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     }
     let next_get_instance_proc_addr = (*(*link_info).link).get_instance_proc_addr;
+    let next_library = library_of(next_get_instance_proc_addr as usize);
+    lock().append("layer.log", &format!("next layer below (device): {next_library}\n"));
     let gdpa = (*(*link_info).link).get_device_proc_addr;
     (*link_info).link = (*(*link_info).link).next;
 
