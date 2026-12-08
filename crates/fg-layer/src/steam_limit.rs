@@ -17,12 +17,16 @@ pub(crate) fn parse_property(text: &str, name: &str) -> Option<u32> {
         .and_then(|value| value.trim().parse().ok())
 }
 
-/// Real frames per second that keep the shown rate at `limit`; `None` when the limit does not bind.
+/// Real frames per second that keep the shown rate at the Steam limit, and never above the
+/// display refresh rate, so every real frame is followed by exactly one generated frame per refresh pair.
 pub(crate) fn real_cap(limit: u32, refresh: u32) -> Option<u32> {
-    if limit == 0 || (refresh > 0 && limit >= refresh) {
-        return None;
-    }
-    Some((limit / 2).max(1))
+    let shown = match (limit, refresh) {
+        (0, 0) => return None,
+        (0, refresh) => refresh,
+        (limit, 0) => limit,
+        (limit, refresh) => limit.min(refresh),
+    };
+    Some((shown / 2).max(1))
 }
 
 pub(crate) fn current_real_cap() -> Option<u32> {
@@ -81,11 +85,13 @@ mod tests {
     }
 
     #[test]
-    fn real_cap_is_half_the_shown_limit_when_it_binds() {
+    fn real_cap_is_half_the_shown_rate() {
         assert_eq!(real_cap(60, 90), Some(30));
         assert_eq!(real_cap(45, 90), Some(22));
-        assert_eq!(real_cap(90, 90), None);
-        assert_eq!(real_cap(0, 90), None);
+        assert_eq!(real_cap(90, 90), Some(45));
+        assert_eq!(real_cap(0, 90), Some(45));
+        assert_eq!(real_cap(90, 60), Some(30));
         assert_eq!(real_cap(30, 0), Some(15));
+        assert_eq!(real_cap(0, 0), None);
     }
 }
