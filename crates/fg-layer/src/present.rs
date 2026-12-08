@@ -96,7 +96,11 @@ pub(crate) fn profile() -> config::Profile {
 }
 
 /// Copies the three inputs into the store. Returns the semaphore the present must wait on.
-pub(crate) unsafe fn copy_inputs(queue: vk::Queue, info: *const vk::PresentInfoKHR<'_>) -> Option<vk::Semaphore> {
+pub(crate) unsafe fn copy_inputs(
+    queue: vk::Queue,
+    info: *const vk::PresentInfoKHR<'_>,
+    show_overlay: bool,
+) -> Option<vk::Semaphore> {
     let key = dispatch_key(queue.as_raw());
     let (tools, family, formats, extent, sources, mut store) = {
         let mut state = lock();
@@ -157,7 +161,8 @@ pub(crate) unsafe fn copy_inputs(queue: vk::Queue, info: *const vk::PresentInfoK
     };
     let started = std::time::Instant::now();
     mark_submitted();
-    let outcome = store.as_mut().unwrap().copy_frame(&tools.device, queue, &sources, waits);
+    let overlay_target = overlay_image(&tools, store.as_mut().unwrap(), info, show_overlay);
+    let outcome = store.as_mut().unwrap().copy_frame(&tools.device, queue, &sources, waits, overlay_target);
     let elapsed = started.elapsed().as_nanos();
     let mut state = lock();
     state.store = store;
@@ -177,6 +182,26 @@ pub(crate) unsafe fn copy_inputs(queue: vk::Queue, info: *const vk::PresentInfoK
             None
         }
     }
+}
+
+/// Refreshes the FPS strip when due and returns the swapchain image it is drawn on.
+unsafe fn overlay_image(
+    tools: &dump::Tools,
+    store: &mut store::Store,
+    info: *const vk::PresentInfoKHR<'_>,
+    show: bool,
+) -> Option<vk::Image> {
+    if !show || (*info).swapchain_count != 1 {
+        store.hide_overlay();
+        return None;
+    }
+    if crate::overlay::refresh_due() {
+        let real = crate::overlay::rate(&crate::overlay::REAL_EMA_MICROS);
+        let shown = crate::overlay::rate(&crate::overlay::SHOWN_EMA_MICROS);
+        store.set_overlay(&crate::overlay::render(&crate::overlay::lines(real, shown)));
+    }
+    let images = swapchain_images(tools, *(*info).p_swapchains).ok()?;
+    images.get(*(*info).p_image_indices as usize).copied()
 }
 
 pub(crate) struct PresentJob {
@@ -200,7 +225,7 @@ pub(crate) fn run_present_job(job: PresentJob) {
         info = info.push_next(&mut mode_info);
     }
     let result = unsafe { (job.present)(vk::Queue::from_raw(job.queue), &info) };
-    crate::timing::record_interval(&crate::timing::SHOWN_INTERVAL, &crate::timing::LAST_SHOWN);
+    crate::timing::record_interval(&crate::timing::SHOWN_INTERVAL, &crate::timing::LAST_SHOWN, &crate::overlay::SHOWN_EMA_MICROS);
     LAST_PRESENT.store(result.as_raw(), Ordering::Relaxed);
 }
 
@@ -424,7 +449,7 @@ pub(crate) unsafe extern "system" fn queue_present(queue: vk::Queue, info: *cons
         return present(queue, info);
     }
     LAYER_SUBMITTED.store(false, Ordering::Relaxed);
-    crate::timing::record_interval(&crate::timing::REAL_INTERVAL, &crate::timing::LAST_REAL);
+    crate::timing::record_interval(&crate::timing::REAL_INTERVAL, &crate::timing::LAST_REAL, &crate::overlay::REAL_EMA_MICROS);
     let entered = Instant::now();
     let result = guard::guarded(
         || {
@@ -450,7 +475,7 @@ unsafe fn present_with_layer(
     }
     limit_frame(&profile);
     let _guard = queue_guard();
-    let copy_done = copy_inputs(queue, info);
+    let copy_done = copy_inputs(queue, info, profile.overlay);
     let generated = match copy_done {
         Some(copied) if profile.mode != config::Mode::Off => generate_frame(queue, info, copied, &profile),
         _ => None,

@@ -7,6 +7,7 @@ mod generate;
 mod guard;
 mod lifetime;
 mod loader;
+mod overlay;
 mod pacing;
 mod present;
 mod presenter;

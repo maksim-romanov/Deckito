@@ -23,6 +23,7 @@ pub struct Profile {
     pub shortest_interval_ms: u64,
     pub longest_interval_ms: u64,
     pub real_fps_limit: u32,
+    pub overlay: bool,
 }
 
 impl Default for Profile {
@@ -38,6 +39,7 @@ impl Default for Profile {
             shortest_interval_ms: 8,
             longest_interval_ms: 100,
             real_fps_limit: 0,
+            overlay: false,
         }
     }
 }
@@ -84,6 +86,7 @@ impl Profile {
                 "occlusion_high" => profile.occlusion_high = float()?,
                 "shortest_interval_ms" => profile.shortest_interval_ms = integer()?,
                 "longest_interval_ms" => profile.longest_interval_ms = integer()?,
+                "overlay" => profile.overlay = value == "true",
                 "real_fps_limit" => profile.real_fps_limit = integer()?.min(240) as u32,
                 _ => return Err(format!("line {}: unknown key {key}", number + 1)),
             }
@@ -155,6 +158,13 @@ mod tests {
     fn parses_real_fps_limit() {
         assert_eq!(Profile::parse("real_fps_limit = 30").unwrap().real_fps_limit, 30);
         assert_eq!(Profile::parse("").unwrap().real_fps_limit, 0);
+    }
+
+    #[test]
+    fn parses_overlay_flag() {
+        assert!(Profile::parse("overlay = true").unwrap().overlay);
+        assert!(!Profile::parse("overlay = false").unwrap().overlay);
+        assert!(!Profile::parse("").unwrap().overlay);
     }
 
     #[test]
