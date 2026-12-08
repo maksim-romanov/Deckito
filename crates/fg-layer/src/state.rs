@@ -40,6 +40,9 @@ pub(crate) struct DeviceFns {
     pub(crate) queue_bind_sparse: Option<vk::PFN_vkQueueBindSparse>,
     pub(crate) acquire_next_image: Option<vk::PFN_vkAcquireNextImageKHR>,
     pub(crate) acquire_next_image2: Option<vk::PFN_vkAcquireNextImage2KHR>,
+    pub(crate) destroy_swapchain: Option<vk::PFN_vkDestroySwapchainKHR>,
+    pub(crate) device_wait_idle: Option<vk::PFN_vkDeviceWaitIdle>,
+    pub(crate) destroy_device: Option<vk::PFN_vkDestroyDevice>,
 }
 
 pub(crate) struct ImageInfo {

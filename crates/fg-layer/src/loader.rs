@@ -5,6 +5,7 @@ use std::mem::transmute;
 
 use crate::dump;
 use crate::present::*;
+use crate::lifetime::*;
 use crate::registry::*;
 use crate::probe::*;
 use crate::state::*;
@@ -171,6 +172,9 @@ pub(crate) unsafe extern "system" fn create_device(
         queue_bind_sparse: fetch(gdpa, handle, &[c"vkQueueBindSparse"]),
         acquire_next_image: fetch(gdpa, handle, &[c"vkAcquireNextImageKHR"]),
         acquire_next_image2: fetch(gdpa, handle, &[c"vkAcquireNextImage2KHR"]),
+        destroy_swapchain: fetch(gdpa, handle, &[c"vkDestroySwapchainKHR"]),
+        device_wait_idle: fetch(gdpa, handle, &[c"vkDeviceWaitIdle"]),
+        destroy_device: fetch(gdpa, handle, &[c"vkDestroyDevice"]),
     };
 
     let ash_device = ash::Device::load_with(
@@ -233,6 +237,10 @@ pub(crate) fn intercepted(name: &CStr) -> vk::PFN_vkVoidFunction {
         b"vkQueueSubmit2" | b"vkQueueSubmit2KHR" => queue_submit2 as *const () as usize,
         b"vkQueueBindSparse" => queue_bind_sparse as *const () as usize,
         b"vkQueueWaitIdle" => queue_wait_idle as *const () as usize,
+        b"vkDestroySwapchainKHR" => destroy_swapchain as *const () as usize,
+        b"vkDeviceWaitIdle" => device_wait_idle as *const () as usize,
+        b"vkDestroyDevice" => destroy_device as *const () as usize,
+        b"vkDestroyInstance" => destroy_instance as *const () as usize,
         b"vkAcquireNextImageKHR" => acquire_next_image as *const () as usize,
         b"vkAcquireNextImage2KHR" => acquire_next_image2 as *const () as usize,
         _ => return None,

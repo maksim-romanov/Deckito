@@ -95,12 +95,30 @@ unsafe extern "system" fn fake_acquire(
     vk::Result::SUCCESS
 }
 
+unsafe extern "system" fn fake_destroy_swapchain(_: vk::Device, _: vk::SwapchainKHR, _: *const vk::AllocationCallbacks<'_>) {
+    record("vkDestroySwapchainKHR");
+}
+
+unsafe extern "system" fn fake_device_wait_idle(_: vk::Device) -> vk::Result {
+    record("vkDeviceWaitIdle");
+    vk::Result::SUCCESS
+}
+
+unsafe extern "system" fn fake_destroy_device(_: vk::Device, _: *const vk::AllocationCallbacks<'_>) {
+    record("vkDestroyDevice");
+}
+
+unsafe extern "system" fn fake_destroy_instance(_: vk::Instance, _: *const vk::AllocationCallbacks<'_>) {
+    record("vkDestroyInstance");
+}
+
 unsafe extern "system" fn fake_get_instance_proc_addr(_: vk::Instance, name: *const c_char) -> vk::PFN_vkVoidFunction {
     let address: usize = match CStr::from_ptr(name).to_bytes() {
         b"vkCreateInstance" => fake_create_instance as usize,
         b"vkCreateDevice" => fake_create_device as usize,
         b"vkGetPhysicalDeviceMemoryProperties" => fake_memory_properties as usize,
         b"vkGetPhysicalDeviceProperties" => fake_properties as usize,
+        b"vkDestroyInstance" => fake_destroy_instance as usize,
         _ => return None,
     };
     Some(erase(address))
@@ -113,6 +131,9 @@ unsafe extern "system" fn fake_get_device_proc_addr(_: vk::Device, name: *const 
         b"vkCreateImage" => fake_create_image as usize,
         b"vkDestroyImage" => fake_destroy_image as usize,
         b"vkAcquireNextImageKHR" => fake_acquire as usize,
+        b"vkDestroySwapchainKHR" => fake_destroy_swapchain as usize,
+        b"vkDeviceWaitIdle" => fake_device_wait_idle as usize,
+        b"vkDestroyDevice" => fake_destroy_device as usize,
         _ => return None,
     };
     Some(erase(address))
@@ -128,7 +149,8 @@ const HOOKED: &[&str] = &[
     "vkCreateRenderPass2", "vkCreateRenderPass2KHR", "vkCmdPipelineBarrier", "vkCmdPipelineBarrier2",
     "vkCmdPipelineBarrier2KHR", "vkGetDeviceQueue", "vkGetDeviceQueue2", "vkGetSwapchainImagesKHR",
     "vkQueueSubmit", "vkQueueSubmit2", "vkQueueSubmit2KHR", "vkQueueBindSparse", "vkQueueWaitIdle",
-    "vkAcquireNextImageKHR", "vkAcquireNextImage2KHR",
+    "vkAcquireNextImageKHR", "vkAcquireNextImage2KHR", "vkDestroySwapchainKHR", "vkDeviceWaitIdle",
+    "vkDestroyDevice", "vkDestroyInstance",
 ];
 
 fn name_address(name: &str) -> usize {
@@ -141,8 +163,8 @@ fn intercepted_names_are_pinned() {
     for name in HOOKED {
         assert_ne!(name_address(name), 0, "{name} must be intercepted");
     }
-    for name in ["vkAllocateMemory", "vkCreateBuffer", "vkDestroySwapchainKHR", "vkDeviceWaitIdle"] {
-        assert_eq!(name_address(name), 0, "{name} is not intercepted yet");
+    for name in ["vkAllocateMemory", "vkCreateBuffer"] {
+        assert_eq!(name_address(name), 0, "{name} is not intercepted");
     }
 }
 
@@ -235,8 +257,21 @@ fn loader_flow_and_passthrough_trace() {
         assert_eq!(acquire(device, vk::SwapchainKHR::null(), 5, vk::Semaphore::null(), vk::Fence::null(), &mut index),
             vk::Result::SUCCESS);
         assert_eq!(index, 2);
+        assert_eq!(take_trace(), ["vkQueuePresentKHR", "vkQueueSubmit", "vkCreateImage", "vkDestroyImage",
+            "vkAcquireNextImageKHR"]);
+
+        let wait_idle: vk::PFN_vkDeviceWaitIdle = transmute(device_proc(device, c"vkDeviceWaitIdle".as_ptr()).unwrap());
+        assert_eq!(wait_idle(device), vk::Result::SUCCESS);
+        let destroy_swapchain: vk::PFN_vkDestroySwapchainKHR =
+            transmute(device_proc(device, c"vkDestroySwapchainKHR".as_ptr()).unwrap());
+        destroy_swapchain(device, vk::SwapchainKHR::from_raw(7), ptr::null());
+        let destroy_device: vk::PFN_vkDestroyDevice = transmute(device_proc(device, c"vkDestroyDevice".as_ptr()).unwrap());
+        destroy_device(device, ptr::null());
+        assert!(crate::registry::device_fns_by_key(DEVICE_KEY).is_none());
+        let destroy_instance: vk::PFN_vkDestroyInstance =
+            transmute(layer_gipa(instance, c"vkDestroyInstance".as_ptr()).unwrap());
+        destroy_instance(instance, ptr::null());
     }
 
-    assert_eq!(take_trace(), ["vkQueuePresentKHR", "vkQueueSubmit", "vkCreateImage", "vkDestroyImage",
-        "vkAcquireNextImageKHR"]);
+    assert_eq!(take_trace(), ["vkDeviceWaitIdle", "vkDestroySwapchainKHR", "vkDeviceWaitIdle", "vkDestroyDevice", "vkDestroyInstance"]);
 }

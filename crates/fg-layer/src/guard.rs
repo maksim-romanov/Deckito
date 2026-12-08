@@ -37,6 +37,9 @@ pub(crate) fn guarded_with<R>(flag: &AtomicBool, fallback: impl FnOnce() -> R, l
 
 /// Logs panics of this library to a file instead of the game's stderr and disables the layer.
 pub(crate) fn install_panic_hook() {
+    if cfg!(test) {
+        return;
+    }
     static INSTALLED: Once = Once::new();
     INSTALLED.call_once(|| {
         let previous = std::panic::take_hook();

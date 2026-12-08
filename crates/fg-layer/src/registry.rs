@@ -16,6 +16,11 @@ pub(crate) fn register_device(key: usize, fns: DeviceFns) {
     devices.push((key, fns));
 }
 
+pub(crate) fn unregister_device(key: usize) {
+    let mut devices = DEVICES.write().unwrap_or_else(|poisoned| poisoned.into_inner());
+    devices.retain(|(existing, _)| *existing != key);
+}
+
 pub(crate) fn device_fns_by_key(key: usize) -> Option<DeviceFns> {
     let devices = DEVICES.read().unwrap_or_else(|poisoned| poisoned.into_inner());
     devices.iter().find(|(existing, _)| *existing == key).map(|(_, fns)| *fns)
