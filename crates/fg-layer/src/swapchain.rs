@@ -1,3 +1,4 @@
+use crate::guard;
 use ash::vk;
 use ash::vk::Handle;
 use std::sync::atomic::Ordering;
@@ -16,7 +17,7 @@ pub(crate) unsafe extern "system" fn create_swapchain(
     allocator: *const vk::AllocationCallbacks<'_>,
     swapchain: *mut vk::SwapchainKHR,
 ) -> vk::Result {
-    let mode = profile().mode;
+    let mode = guard::guarded(|| config::Mode::Off, || profile().mode);
     let create = device_fns(device.as_raw()).create_swapchain.unwrap();
     let mut widened = *info;
     if mode != config::Mode::Off {
@@ -36,20 +37,22 @@ pub(crate) unsafe extern "system" fn create_swapchain(
         result = create(device, &widened, allocator, swapchain);
     }
     let info = &widened;
-    let line = format!(
-        "swapchain result={:?} {}x{} format={:?} colorspace={:?} images={} present_mode={:?} usage={:?}\n",
-        result, info.image_extent.width, info.image_extent.height, info.image_format,
-        info.image_color_space, info.min_image_count, info.present_mode, info.image_usage,
-    );
-    let mut state = lock();
-    state.append("layer.log", &line);
-    if result == vk::Result::SUCCESS {
-        state.swapchains.insert((*swapchain).as_raw(), (info.image_format, info.image_extent));
-        if extended {
-            state.extended_swapchains.insert((*swapchain).as_raw());
+    guard::observe(|| {
+        let line = format!(
+            "swapchain result={:?} {}x{} format={:?} colorspace={:?} images={} present_mode={:?} usage={:?}\n",
+            result, info.image_extent.width, info.image_extent.height, info.image_format,
+            info.image_color_space, info.min_image_count, info.present_mode, info.image_usage,
+        );
+        let mut state = lock();
+        state.append("layer.log", &line);
+        if result == vk::Result::SUCCESS {
+            state.swapchains.insert((*swapchain).as_raw(), (info.image_format, info.image_extent));
+            if extended {
+                state.extended_swapchains.insert((*swapchain).as_raw());
+            }
+            LAST_PRESENT.store(0, Ordering::Relaxed);
         }
-        LAST_PRESENT.store(0, Ordering::Relaxed);
-    }
+    });
     result
 }
 
@@ -61,10 +64,12 @@ pub(crate) unsafe extern "system" fn get_swapchain_images(
 ) -> vk::Result {
     let result = (device_fns(device.as_raw()).get_swapchain_images.unwrap())(device, swapchain, count, images);
     if !images.is_null() && (result == vk::Result::SUCCESS || result == vk::Result::INCOMPLETE) {
-        let mut state = lock();
-        for image in std::slice::from_raw_parts(images, *count as usize) {
-            state.swapchain_images.insert(image.as_raw());
-        }
+        guard::observe(|| {
+            let mut state = lock();
+            for image in std::slice::from_raw_parts(images, *count as usize) {
+                state.swapchain_images.insert(image.as_raw());
+            }
+        });
     }
     result
 }

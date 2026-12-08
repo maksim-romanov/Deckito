@@ -8,6 +8,6 @@ license = "MIT"
 version = "0.0.0"
 
 [profile.release]
-panic = "abort"
+panic = "unwind"
 lto = "thin"
 codegen-units = 1

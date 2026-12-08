@@ -4,6 +4,7 @@
 mod config;
 mod dump;
 mod generate;
+mod guard;
 mod loader;
 mod pacing;
 mod present;

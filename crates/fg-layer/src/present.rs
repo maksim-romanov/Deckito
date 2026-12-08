@@ -1,6 +1,7 @@
+use crate::guard;
 use ash::vk;
 use ash::vk::Handle;
-use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU64, Ordering, AtomicBool};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -145,6 +146,7 @@ pub(crate) unsafe fn copy_inputs(queue: vk::Queue, info: *const vk::PresentInfoK
         std::slice::from_raw_parts((*info).p_wait_semaphores, (*info).wait_semaphore_count as usize)
     };
     let started = std::time::Instant::now();
+    mark_submitted();
     let outcome = store.as_mut().unwrap().copy_frame(&tools.device, queue, &sources, waits);
     let elapsed = started.elapsed().as_nanos();
     let mut state = lock();
@@ -313,6 +315,7 @@ pub(crate) unsafe fn present_scheduled(
     }
     lock().generator = generator;
 
+    mark_submitted();
     let presenter = presenter();
     match paired {
         Some((extra_index, [generated_done, real_done])) => {
@@ -390,8 +393,36 @@ pub(crate) unsafe fn generate_frame(
     }
 }
 
+/// Set once the layer has submitted work that consumed the game's present wait semaphores or has
+/// queued a present; from then on the game's original present can no longer be issued safely.
+static LAYER_SUBMITTED: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn mark_submitted() {
+    LAYER_SUBMITTED.store(true, Ordering::Relaxed);
+}
+
 pub(crate) unsafe extern "system" fn queue_present(queue: vk::Queue, info: *const vk::PresentInfoKHR<'_>) -> vk::Result {
     let present = device_fns(queue.as_raw()).queue_present.unwrap();
+    if guard::disabled() {
+        return present(queue, info);
+    }
+    LAYER_SUBMITTED.store(false, Ordering::Relaxed);
+    guard::guarded(
+        || {
+            if LAYER_SUBMITTED.load(Ordering::Relaxed) {
+                std::process::abort();
+            }
+            present(queue, info)
+        },
+        || present_with_layer(present, queue, info),
+    )
+}
+
+unsafe fn present_with_layer(
+    present: vk::PFN_vkQueuePresentKHR,
+    queue: vk::Queue,
+    info: *const vk::PresentInfoKHR<'_>,
+) -> vk::Result {
     let profile = profile();
     limit_frame(&profile);
     let _guard = queue_guard();

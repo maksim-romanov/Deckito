@@ -2,6 +2,7 @@ use ash::vk;
 use ash::vk::Handle;
 use std::ffi::c_void;
 
+use crate::guard;
 use crate::loader::*;
 use crate::registry::*;
 use crate::state::*;
@@ -26,27 +27,29 @@ pub(crate) unsafe extern "system" fn create_image(
 ) -> vk::Result {
     let result = (device_fns(device.as_raw()).create_image.unwrap())(device, info, allocator, image);
     if result == vk::Result::SUCCESS {
-        let info = &*info;
-        let mut state = lock();
-        state.image_serial += 1;
-        let record = ImageInfo {
-            serial: state.image_serial,
-            format: info.format,
-            extent: info.extent,
-            mip_levels: info.mip_levels,
-            array_layers: info.array_layers,
-            samples: info.samples,
-            usage: info.usage,
-        };
-        if record.extent.width >= MIN_LOGGED_IMAGE_WIDTH && record.extent.height >= MIN_LOGGED_IMAGE_WIDTH / 2 {
-            let line = format!(
-                "img#{} {:?} {}x{}x{} mips={} layers={} samples={:?} usage={:?}\n",
-                record.serial, record.format, record.extent.width, record.extent.height,
-                record.extent.depth, record.mip_levels, record.array_layers, record.samples, record.usage,
-            );
-            state.append("images.log", &line);
-        }
-        state.images.insert((*image).as_raw(), record);
+        guard::observe(|| {
+            let info = &*info;
+            let mut state = lock();
+            state.image_serial += 1;
+            let record = ImageInfo {
+                serial: state.image_serial,
+                format: info.format,
+                extent: info.extent,
+                mip_levels: info.mip_levels,
+                array_layers: info.array_layers,
+                samples: info.samples,
+                usage: info.usage,
+            };
+            if record.extent.width >= MIN_LOGGED_IMAGE_WIDTH && record.extent.height >= MIN_LOGGED_IMAGE_WIDTH / 2 {
+                let line = format!(
+                    "img#{} {:?} {}x{}x{} mips={} layers={} samples={:?} usage={:?}\n",
+                    record.serial, record.format, record.extent.width, record.extent.height,
+                    record.extent.depth, record.mip_levels, record.array_layers, record.samples, record.usage,
+                );
+                state.append("images.log", &line);
+            }
+            state.images.insert((*image).as_raw(), record);
+        });
     }
     result
 }
@@ -57,14 +60,14 @@ pub(crate) unsafe extern "system" fn destroy_image(
     allocator: *const vk::AllocationCallbacks<'_>,
 ) {
     let destroy = device_fns(device.as_raw()).destroy_image.unwrap();
-    {
+    guard::observe(|| {
         let mut state = lock();
         state.images.remove(&image.as_raw());
         let raw = image.as_raw();
         if state.roles.is_some_and(|roles| roles.velocity == raw || roles.depth == raw || roles.hudless == raw) {
             state.roles = None;
         }
-    }
+    });
     destroy(device, image, allocator);
 }
 
@@ -76,8 +79,10 @@ pub(crate) unsafe extern "system" fn create_image_view(
 ) -> vk::Result {
     let result = (device_fns(device.as_raw()).create_image_view.unwrap())(device, info, allocator, view);
     if result == vk::Result::SUCCESS {
-        let info = &*info;
-        lock().views.insert((*view).as_raw(), ViewInfo { image: info.image.as_raw(), format: info.format });
+        guard::observe(|| {
+            let info = &*info;
+            lock().views.insert((*view).as_raw(), ViewInfo { image: info.image.as_raw(), format: info.format });
+        });
     }
     result
 }
@@ -90,16 +95,18 @@ pub(crate) unsafe extern "system" fn create_framebuffer(
 ) -> vk::Result {
     let result = (device_fns(device.as_raw()).create_framebuffer.unwrap())(device, info, allocator, framebuffer);
     if result == vk::Result::SUCCESS {
-        let info = &*info;
-        let views = if info.flags.contains(vk::FramebufferCreateFlags::IMAGELESS) || info.p_attachments.is_null() {
-            Vec::new()
-        } else {
-            std::slice::from_raw_parts(info.p_attachments, info.attachment_count as usize)
-                .iter()
-                .map(|view| view.as_raw())
-                .collect()
-        };
-        lock().framebuffers.insert((*framebuffer).as_raw(), views);
+        guard::observe(|| {
+            let info = &*info;
+            let views = if info.flags.contains(vk::FramebufferCreateFlags::IMAGELESS) || info.p_attachments.is_null() {
+                Vec::new()
+            } else {
+                std::slice::from_raw_parts(info.p_attachments, info.attachment_count as usize)
+                    .iter()
+                    .map(|view| view.as_raw())
+                    .collect()
+            };
+            lock().framebuffers.insert((*framebuffer).as_raw(), views);
+        });
     }
     result
 }
@@ -112,16 +119,18 @@ pub(crate) unsafe extern "system" fn create_render_pass(
 ) -> vk::Result {
     let result = (device_fns(device.as_raw()).create_render_pass.unwrap())(device, info, allocator, render_pass);
     if result == vk::Result::SUCCESS {
-        let info = &*info;
-        let finals = if info.p_attachments.is_null() {
-            Vec::new()
-        } else {
-            std::slice::from_raw_parts(info.p_attachments, info.attachment_count as usize)
-                .iter()
-                .map(|attachment| attachment.final_layout)
-                .collect()
-        };
-        lock().render_pass_final_layouts.insert((*render_pass).as_raw(), finals);
+        guard::observe(|| {
+            let info = &*info;
+            let finals = if info.p_attachments.is_null() {
+                Vec::new()
+            } else {
+                std::slice::from_raw_parts(info.p_attachments, info.attachment_count as usize)
+                    .iter()
+                    .map(|attachment| attachment.final_layout)
+                    .collect()
+            };
+            lock().render_pass_final_layouts.insert((*render_pass).as_raw(), finals);
+        });
     }
     result
 }
@@ -134,16 +143,18 @@ pub(crate) unsafe extern "system" fn create_render_pass2(
 ) -> vk::Result {
     let result = (device_fns(device.as_raw()).create_render_pass2.unwrap())(device, info, allocator, render_pass);
     if result == vk::Result::SUCCESS {
-        let info = &*info;
-        let finals = if info.p_attachments.is_null() {
-            Vec::new()
-        } else {
-            std::slice::from_raw_parts(info.p_attachments, info.attachment_count as usize)
-                .iter()
-                .map(|attachment| attachment.final_layout)
-                .collect()
-        };
-        lock().render_pass_final_layouts.insert((*render_pass).as_raw(), finals);
+        guard::observe(|| {
+            let info = &*info;
+            let finals = if info.p_attachments.is_null() {
+                Vec::new()
+            } else {
+                std::slice::from_raw_parts(info.p_attachments, info.attachment_count as usize)
+                    .iter()
+                    .map(|attachment| attachment.final_layout)
+                    .collect()
+            };
+            lock().render_pass_final_layouts.insert((*render_pass).as_raw(), finals);
+        });
     }
     result
 }
@@ -171,10 +182,12 @@ pub(crate) unsafe extern "system" fn cmd_pipeline_barrier(
 ) {
     let next = device_fns(command_buffer.as_raw()).pipeline_barrier.unwrap();
     if image_count > 0 {
-        let mut state = lock();
-        for barrier in std::slice::from_raw_parts(image_barriers, image_count as usize) {
-            note_layout(&mut state, barrier.image.as_raw(), barrier.new_layout);
-        }
+        guard::observe(|| {
+            let mut state = lock();
+            for barrier in std::slice::from_raw_parts(image_barriers, image_count as usize) {
+                note_layout(&mut state, barrier.image.as_raw(), barrier.new_layout);
+            }
+        });
     }
     next(command_buffer, source_stage, destination_stage, dependency, memory_count, memory_barriers,
         buffer_count, buffer_barriers, image_count, image_barriers)
@@ -187,19 +200,23 @@ pub(crate) unsafe extern "system" fn cmd_pipeline_barrier2(
     let next = device_fns(command_buffer.as_raw()).pipeline_barrier2.unwrap();
     let dependency = &*info;
     if dependency.image_memory_barrier_count > 0 {
-        let mut state = lock();
-        for barrier in std::slice::from_raw_parts(
-            dependency.p_image_memory_barriers, dependency.image_memory_barrier_count as usize)
-        {
-            note_layout(&mut state, barrier.image.as_raw(), barrier.new_layout);
-        }
+        guard::observe(|| {
+            let mut state = lock();
+            for barrier in std::slice::from_raw_parts(
+                dependency.p_image_memory_barriers, dependency.image_memory_barrier_count as usize)
+            {
+                note_layout(&mut state, barrier.image.as_raw(), barrier.new_layout);
+            }
+        });
     }
     next(command_buffer, info)
 }
 
 pub(crate) unsafe extern "system" fn get_device_queue(device: vk::Device, family: u32, index: u32, queue: *mut vk::Queue) {
     (device_fns(device.as_raw()).get_device_queue.unwrap())(device, family, index, queue);
-    lock().queue_families.insert((*queue).as_raw(), family);
+    guard::observe(|| {
+        lock().queue_families.insert((*queue).as_raw(), family);
+    });
 }
 
 pub(crate) unsafe extern "system" fn get_device_queue2(
@@ -209,7 +226,9 @@ pub(crate) unsafe extern "system" fn get_device_queue2(
 ) {
     (device_fns(device.as_raw()).get_device_queue2.unwrap())(device, info, queue);
     if !(*queue).is_null() {
-        lock().queue_families.insert((*queue).as_raw(), (*info).queue_family_index);
+        guard::observe(|| {
+            lock().queue_families.insert((*queue).as_raw(), (*info).queue_family_index);
+        });
     }
 }
 
@@ -255,7 +274,7 @@ pub(crate) unsafe extern "system" fn cmd_begin_render_pass(
     contents: vk::SubpassContents,
 ) {
     let next = device_fns(command_buffer.as_raw()).begin_render_pass.unwrap();
-    begin_pass(command_buffer, info, "renderpass");
+    guard::observe(|| begin_pass(command_buffer, info, "renderpass"));
     next(command_buffer, info, contents)
 }
 
@@ -265,13 +284,13 @@ pub(crate) unsafe extern "system" fn cmd_begin_render_pass2(
     subpass: *const vk::SubpassBeginInfo<'_>,
 ) {
     let next = device_fns(command_buffer.as_raw()).begin_render_pass2.unwrap();
-    begin_pass(command_buffer, info, "renderpass2");
+    guard::observe(|| begin_pass(command_buffer, info, "renderpass2"));
     next(command_buffer, info, subpass)
 }
 
 pub(crate) unsafe extern "system" fn cmd_begin_rendering(command_buffer: vk::CommandBuffer, info: *const vk::RenderingInfo<'_>) {
     let next = device_fns(command_buffer.as_raw()).begin_rendering.unwrap();
-    {
+    guard::observe(|| {
         let mut state = lock();
         if state.capture {
             let info = &*info;
@@ -290,6 +309,6 @@ pub(crate) unsafe extern "system" fn cmd_begin_rendering(command_buffer: vk::Com
             }
             state.open_pass(command_buffer.as_raw(), "rendering", info.render_area.extent, attachments);
         }
-    }
+    });
     next(command_buffer, info)
 }

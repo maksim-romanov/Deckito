@@ -86,6 +86,7 @@ pub(crate) unsafe extern "system" fn create_instance(
     allocator: *const vk::AllocationCallbacks<'_>,
     instance: *mut vk::Instance,
 ) -> vk::Result {
+    crate::guard::install_panic_hook();
     let link_info = find_link::<InstanceLink>((*info).p_next as *const Header, LOADER_INSTANCE_CREATE_INFO);
     if link_info.is_null() {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
