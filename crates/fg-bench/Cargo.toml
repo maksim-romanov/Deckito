@@ -1,0 +1,10 @@
+[package]
+name = "fg-bench"
+description = "Offline runner: feeds recorded frames through fg-gpu and reports per-pass GPU time and quality"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+ash = { version = "0.38", default-features = false, features = ["std", "loaded"] }
+fg-gpu = { path = "../fg-gpu" }

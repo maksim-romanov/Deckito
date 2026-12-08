@@ -1,0 +1,197 @@
+//! Per-game profile read from a small `key = value` file (a TOML subset), reloaded when the
+//! file changes.
+
+use std::path::PathBuf;
+use std::time::SystemTime;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Off,
+    Dry,
+    Present,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Profile {
+    pub mode: Mode,
+    pub radius: u32,
+    pub consistency_low: f32,
+    pub consistency_high: f32,
+    pub hud_threshold: f32,
+    pub occlusion_low: f32,
+    pub occlusion_high: f32,
+    pub shortest_interval_ms: u64,
+    pub longest_interval_ms: u64,
+    pub real_fps_limit: u32,
+}
+
+impl Default for Profile {
+    fn default() -> Profile {
+        Profile {
+            mode: Mode::Off,
+            radius: 2,
+            consistency_low: 0.03,
+            consistency_high: 0.12,
+            hud_threshold: 0.05,
+            occlusion_low: 0.10,
+            occlusion_high: 0.30,
+            shortest_interval_ms: 8,
+            longest_interval_ms: 100,
+            real_fps_limit: 0,
+        }
+    }
+}
+
+/// `explicit` (DECKFG_PROFILE) wins; otherwise the profile is named after the running executable,
+/// so a process without its own profile file runs with the layer off.
+pub fn profile_path(explicit: Option<String>, home: &str, process_name: &str) -> PathBuf {
+    if let Some(path) = explicit {
+        return PathBuf::from(path);
+    }
+    let stem = process_name.trim().rsplit_once('.').map_or(process_name.trim(), |(stem, _)| stem).to_lowercase();
+    let stem = if stem.is_empty() { "unknown".to_string() } else { stem };
+    PathBuf::from(format!("{home}/.config/deck-framegen/profiles/{stem}.toml"))
+}
+
+impl Profile {
+    pub fn parse(text: &str) -> Result<Profile, String> {
+        let mut profile = Profile::default();
+        for (number, line) in text.lines().enumerate() {
+            let line = line.split('#').next().unwrap_or("").trim();
+            if line.is_empty() {
+                continue;
+            }
+            let (key, value) = line
+                .split_once('=')
+                .ok_or_else(|| format!("line {}: expected key = value", number + 1))?;
+            let (key, value) = (key.trim(), value.trim().trim_matches('"'));
+            let float = || value.parse::<f32>().map_err(|_| format!("line {}: bad number for {key}", number + 1));
+            let integer = || value.parse::<u64>().map_err(|_| format!("line {}: bad integer for {key}", number + 1));
+            match key {
+                "mode" => {
+                    profile.mode = match value {
+                        "off" => Mode::Off,
+                        "dry" => Mode::Dry,
+                        "present" => Mode::Present,
+                        _ => return Err(format!("line {}: mode must be off, dry or present", number + 1)),
+                    }
+                }
+                "radius" => profile.radius = integer()?.clamp(1, 3) as u32,
+                "consistency_low" => profile.consistency_low = float()?,
+                "consistency_high" => profile.consistency_high = float()?,
+                "hud_threshold" => profile.hud_threshold = float()?,
+                "occlusion_low" => profile.occlusion_low = float()?,
+                "occlusion_high" => profile.occlusion_high = float()?,
+                "shortest_interval_ms" => profile.shortest_interval_ms = integer()?,
+                "longest_interval_ms" => profile.longest_interval_ms = integer()?,
+                "real_fps_limit" => profile.real_fps_limit = integer()?.min(240) as u32,
+                _ => return Err(format!("line {}: unknown key {key}", number + 1)),
+            }
+        }
+        Ok(profile)
+    }
+}
+
+pub struct ProfileFile {
+    path: PathBuf,
+    modified: Option<SystemTime>,
+    current: Profile,
+}
+
+impl ProfileFile {
+    pub fn new(path: PathBuf) -> ProfileFile {
+        let mut file = ProfileFile { path, modified: None, current: Profile::default() };
+        file.refresh();
+        file
+    }
+
+    pub fn current(&self) -> &Profile {
+        &self.current
+    }
+
+    /// Re-reads the file when its modification time changed. A missing or invalid file
+    /// keeps generation off, so a typo never leaves a half-applied profile.
+    pub fn refresh(&mut self) -> bool {
+        let modified = std::fs::metadata(&self.path).and_then(|metadata| metadata.modified()).ok();
+        if modified == self.modified {
+            return false;
+        }
+        self.modified = modified;
+        let loaded = std::fs::read_to_string(&self.path)
+            .map_err(|error| error.to_string())
+            .and_then(|text| Profile::parse(&text))
+            .unwrap_or_default();
+        let changed = loaded != self.current;
+        self.current = loaded;
+        changed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn profile_is_named_after_the_executable() {
+        let path = |explicit: Option<&str>, name: &str| {
+            super::profile_path(explicit.map(String::from), "/home/deck", name).to_string_lossy().into_owned()
+        };
+        assert_eq!(path(None, "RDR2.exe"), "/home/deck/.config/deck-framegen/profiles/rdr2.toml");
+        assert_eq!(path(None, "HogwartsLegacy.exe\n"), "/home/deck/.config/deck-framegen/profiles/hogwartslegacy.toml");
+        assert_eq!(path(None, ""), "/home/deck/.config/deck-framegen/profiles/unknown.toml");
+        assert_eq!(path(Some("/tmp/custom.toml"), "RDR2.exe"), "/tmp/custom.toml");
+    }
+
+    use super::*;
+
+    #[test]
+    fn parses_values_and_comments() {
+        let profile = Profile::parse("# rdr2\nmode = \"present\"\nradius = 3 # wide\nhud_threshold = 0.1\n").unwrap();
+        assert_eq!(profile.mode, Mode::Present);
+        assert_eq!(profile.radius, 3);
+        assert_eq!(profile.hud_threshold, 0.1);
+        assert_eq!(profile.consistency_low, Profile::default().consistency_low);
+    }
+
+    #[test]
+    fn parses_real_fps_limit() {
+        assert_eq!(Profile::parse("real_fps_limit = 30").unwrap().real_fps_limit, 30);
+        assert_eq!(Profile::parse("").unwrap().real_fps_limit, 0);
+    }
+
+    #[test]
+    fn radius_is_clamped() {
+        assert_eq!(Profile::parse("radius = 9").unwrap().radius, 3);
+        assert_eq!(Profile::parse("radius = 0").unwrap().radius, 1);
+    }
+
+    #[test]
+    fn rejects_unknown_keys_and_modes() {
+        assert!(Profile::parse("speed = 3").is_err());
+        assert!(Profile::parse("mode = on").is_err());
+        assert!(Profile::parse("mode").is_err());
+    }
+
+    #[test]
+    fn missing_file_means_off() {
+        let file = ProfileFile::new(PathBuf::from("/nonexistent/deckfg/profile.toml"));
+        assert_eq!(file.current().mode, Mode::Off);
+    }
+
+    #[test]
+    fn reloads_when_file_changes() {
+        let path = std::env::temp_dir().join(format!("deckfg-profile-{}.toml", std::process::id()));
+        std::fs::write(&path, "mode = dry\n").unwrap();
+        let mut file = ProfileFile::new(path.clone());
+        assert_eq!(file.current().mode, Mode::Dry);
+        assert!(!file.refresh());
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(&path, "mode = present\nradius = 1\n").unwrap();
+        assert!(file.refresh());
+        assert_eq!(file.current().mode, Mode::Present);
+        std::fs::write(&path, "garbage").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(&path, "garbage here").unwrap();
+        file.refresh();
+        assert_eq!(file.current().mode, Mode::Off);
+        std::fs::remove_file(&path).unwrap();
+    }
+}

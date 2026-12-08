@@ -1,0 +1,13 @@
+[workspace]
+resolver = "2"
+members = ["crates/fg-gpu", "crates/fg-bench", "crates/fg-layer"]
+
+[workspace.package]
+edition = "2021"
+license = "MIT"
+version = "0.0.0"
+
+[profile.release]
+panic = "unwind"
+lto = "thin"
+codegen-units = 1

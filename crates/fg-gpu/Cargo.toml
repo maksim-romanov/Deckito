@@ -1,0 +1,9 @@
+[package]
+name = "fg-gpu"
+description = "Vulkan compute passes of the frame generator, independent of any game or layer"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+ash = { version = "0.38", default-features = false, features = ["std"] }

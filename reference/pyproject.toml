@@ -1,0 +1,19 @@
+[project]
+name = "fgref"
+version = "0.0.0"
+description = "Reference (CPU) implementation of the frame generator, used to design and verify the GPU passes"
+requires-python = ">=3.12"
+dependencies = ["numpy", "scipy", "opencv-python-headless", "scikit-image", "imageio"]
+
+[dependency-groups]
+dev = ["pytest"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/fgref"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

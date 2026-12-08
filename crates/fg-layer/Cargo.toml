@@ -1,0 +1,13 @@
+[package]
+name = "fg-layer"
+description = "Implicit Vulkan layer that presents generated frames in the game process"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+fg-gpu = { path = "../fg-gpu" }
+ash = { version = "0.38", default-features = false, features = ["std", "debug"] }
