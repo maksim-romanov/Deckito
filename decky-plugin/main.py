@@ -6,33 +6,24 @@ import framegen_profiles as profiles
 
 
 class Plugin:
-    def _path(self, game: str) -> str:
-        if game not in profiles.list_games(decky.DECKY_USER_HOME):
-            raise ValueError(f"unknown game profile {game}")
-        return os.path.join(profiles.profiles_directory(decky.DECKY_USER_HOME), f"{game}.toml")
-
     async def get_state(self) -> dict:
         home = decky.DECKY_USER_HOME
-        games = profiles.list_games(home)
         session = profiles.running_session(home)
-        active = None
-        rates = {"real_fps": None, "shown_fps": None}
-        if session:
-            candidate = os.path.splitext(os.path.basename(session["profile"]))[0]
-            if candidate in games:
-                active = candidate
-            rates = profiles.live_rates(session["log"])
-        return {
-            "games": games,
-            "running": active,
-            "process": session["process"] if session else None,
-            "rates": rates,
-            "profiles": {game: profiles.read_profile(self._path(game)) for game in games},
-        }
+        game = profiles.running_game()
+        if session is None:
+            return {"state": "unsupported" if game else "idle", "game": game, "enabled": False,
+                    "real_fps": None, "shown_fps": None}
+        values = profiles.read_profile(session["profile"])
+        rates = profiles.live_rates(session["log"])
+        return {"state": "supported", "game": game or session["process"], "enabled": values.get("mode") == "present",
+                "real_fps": rates["real_fps"], "shown_fps": rates["shown_fps"]}
 
-    async def set_value(self, game: str, key: str, value: str) -> None:
-        profiles.write_value(self._path(game), key, value)
-        decky.logger.info(f"{game}: {key} = {value}")
+    async def set_enabled(self, enabled: bool) -> None:
+        session = profiles.running_session(decky.DECKY_USER_HOME)
+        if session is None:
+            raise RuntimeError("no supported game is running")
+        profiles.write_value(session["profile"], "mode", "present" if enabled else "off")
+        decky.logger.info(f"{session['process']}: generation {'on' if enabled else 'off'}")
 
     async def _main(self):
         decky.logger.info("Frame Gen Control loaded")

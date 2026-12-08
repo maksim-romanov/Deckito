@@ -46,3 +46,12 @@ def test_running_session_needs_a_live_process(tmp_path):
     (dead / "layer.log").write_text("layer build=x pid=2 process=Old.exe profile=/p/old.toml\n")
     session = profiles.running_session(str(home), alive=lambda pid: pid == os.getpid())
     assert session["process"] == "RDR2.exe" and session["profile"] == "/p/rdr2.toml"
+
+
+def test_game_from_cmdline_skips_runtime_folders(tmp_path):
+    assert profiles.game_from_cmdline("Z:\\x00/home/deck/.steam/steamapps/common/Red Dead Redemption 2/RDR2.exe") == "Red Dead Redemption 2"
+    assert profiles.game_from_cmdline("steam") is None
+    proc = tmp_path / "123"
+    proc.mkdir()
+    (proc / "cmdline").write_bytes(b"/x/steamapps/common/Proton 9/proton\x00run\x00/x/steamapps/common/Hogwarts Legacy/Game.exe")
+    assert profiles.running_game(str(tmp_path)) == "Hogwarts Legacy"

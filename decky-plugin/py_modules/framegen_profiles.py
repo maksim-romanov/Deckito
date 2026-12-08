@@ -6,19 +6,8 @@ import re
 PROFILE_KEYS = {"mode": {"off", "dry", "present"}, "real_fps_limit": None}
 
 
-def profiles_directory(home: str) -> str:
-    return os.path.join(home, ".config", "deck-framegen", "profiles")
-
-
 def diagnostics_directory(home: str) -> str:
     return os.path.join(home, "deckfg-diag")
-
-
-def list_games(home: str) -> list[str]:
-    directory = profiles_directory(home)
-    if not os.path.isdir(directory):
-        return []
-    return sorted(name[: -len(".toml")] for name in os.listdir(directory) if name.endswith(".toml"))
 
 
 def read_profile(path: str) -> dict[str, str]:
@@ -96,3 +85,29 @@ def live_rates(log: str) -> dict[str, float | None]:
         micros = _last_p50(text, name)
         rates[key] = round(1_000_000 / micros, 1) if micros else None
     return rates
+
+
+RUNTIME_FOLDERS = ("SteamLinuxRuntime", "Proton", "SteamControllerConfigs")
+
+
+def game_from_cmdline(text: str) -> str | None:
+    """Steam library folder name of the game in a process command line, if any."""
+    for match in re.finditer(r"/steamapps/common/([^/\x00]+)/", text):
+        if not match.group(1).startswith(RUNTIME_FOLDERS):
+            return match.group(1)
+    return None
+
+
+def running_game(proc_root: str = "/proc") -> str | None:
+    for name in os.listdir(proc_root):
+        if not name.isdigit():
+            continue
+        try:
+            with open(os.path.join(proc_root, name, "cmdline"), "rb") as handle:
+                text = handle.read().decode("utf-8", errors="replace")
+        except OSError:
+            continue
+        game = game_from_cmdline(text)
+        if game:
+            return game
+    return None
