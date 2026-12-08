@@ -70,16 +70,26 @@ pub(crate) fn limit_frame(profile: &config::Profile) {
 pub(crate) fn profile() -> config::Profile {
     let mut state = lock();
     let refresh = state.frame % 60 == 0;
+    let mut new_header = None;
     let file = state.profile.get_or_insert_with(|| {
         let home = std::env::var("HOME").unwrap_or_default();
         let process_name = std::fs::read_to_string("/proc/self/comm").unwrap_or_default();
-        config::ProfileFile::new(config::profile_path(std::env::var("DECKFG_PROFILE").ok(), &home, &process_name))
+        let path = config::profile_path(std::env::var("DECKFG_PROFILE").ok(), &home, &process_name);
+        let header = format!(
+            "layer build={} pid={} process={} profile={}\n",
+            env!("DECKFG_BUILD"), std::process::id(), process_name.trim(), path.display(),
+        );
+        new_header = Some(header);
+        config::ProfileFile::new(path)
     });
     if refresh {
         file.refresh();
     }
     let current = file.current().clone();
     PRESENT_ACTIVE.store(current.mode == config::Mode::Present, Ordering::Relaxed);
+    if let Some(header) = new_header {
+        state.append("layer.log", &header);
+    }
     current
 }
 
