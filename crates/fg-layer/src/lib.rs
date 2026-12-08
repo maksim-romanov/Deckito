@@ -8,6 +8,8 @@ mod pacing;
 mod presenter;
 mod roles;
 mod store;
+#[cfg(test)]
+mod tests;
 
 use ash::vk;
 use ash::vk::Handle;
