@@ -290,25 +290,27 @@ pub(crate) unsafe extern "system" fn cmd_begin_render_pass2(
 
 pub(crate) unsafe extern "system" fn cmd_begin_rendering(command_buffer: vk::CommandBuffer, info: *const vk::RenderingInfo<'_>) {
     let next = device_fns(command_buffer.as_raw()).begin_rendering.unwrap();
-    guard::observe(|| {
-        let mut state = lock();
-        if state.capture {
-            let info = &*info;
-            let mut attachments = Vec::new();
-            if !info.p_color_attachments.is_null() {
-                let colors = std::slice::from_raw_parts(info.p_color_attachments, info.color_attachment_count as usize);
-                for (index, color) in colors.iter().enumerate() {
-                    attachments.push(Attachment { role: format!("C{index}"), view: color.image_view.as_raw() });
+    if CAPTURING.load(std::sync::atomic::Ordering::Relaxed) {
+        guard::observe(|| {
+            let mut state = lock();
+            if state.capture {
+                let info = &*info;
+                let mut attachments = Vec::new();
+                if !info.p_color_attachments.is_null() {
+                    let colors = std::slice::from_raw_parts(info.p_color_attachments, info.color_attachment_count as usize);
+                    for (index, color) in colors.iter().enumerate() {
+                        attachments.push(Attachment { role: format!("C{index}"), view: color.image_view.as_raw() });
+                    }
                 }
+                if !info.p_depth_attachment.is_null() {
+                    attachments.push(Attachment { role: "D".into(), view: (*info.p_depth_attachment).image_view.as_raw() });
+                }
+                if !info.p_stencil_attachment.is_null() {
+                    attachments.push(Attachment { role: "S".into(), view: (*info.p_stencil_attachment).image_view.as_raw() });
+                }
+                state.open_pass(command_buffer.as_raw(), "rendering", info.render_area.extent, attachments);
             }
-            if !info.p_depth_attachment.is_null() {
-                attachments.push(Attachment { role: "D".into(), view: (*info.p_depth_attachment).image_view.as_raw() });
-            }
-            if !info.p_stencil_attachment.is_null() {
-                attachments.push(Attachment { role: "S".into(), view: (*info.p_stencil_attachment).image_view.as_raw() });
-            }
-            state.open_pass(command_buffer.as_raw(), "rendering", info.render_area.extent, attachments);
-        }
-    });
+        });
+    }
     next(command_buffer, info)
 }
