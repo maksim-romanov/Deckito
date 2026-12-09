@@ -21,6 +21,7 @@ pub(crate) struct PresentStats {
     pub(crate) pacer_plain: AtomicU64,
     pub(crate) acquire_failed: AtomicU64,
     pub(crate) paired: AtomicU64,
+    pub(crate) flashed: AtomicU64,
     pub(crate) first_next_type: AtomicI32,
     pub(crate) reason_count: AtomicU64,
     pub(crate) reason_chain: AtomicU64,
@@ -345,6 +346,9 @@ pub(crate) unsafe fn present_scheduled(
             match blitted {
                 Ok(found) => {
                     bump(&stats().paired);
+                    if profile.debug_flash {
+                        bump(&stats().flashed);
+                    }
                     paired = Some(found);
                 }
                 Err(error) => {
@@ -533,10 +537,11 @@ unsafe fn present_with_layer(
         if state.frame % 600 == 0 && PRESENT_ACTIVE.load(Ordering::Relaxed) {
             let counters = stats();
             let line = format!(
-                "frame {}: present calls {} paired {} direct {} no-generation {} pacer-plain {} acquire-failed {} next-type {} last-result {} reasons chain {} extended {} limited {} late {}\n",
+                "frame {}: present calls {} paired {} flashed {} direct {} no-generation {} pacer-plain {} acquire-failed {} next-type {} last-result {} reasons chain {} extended {} limited {} late {}\n",
                 state.frame,
                 counters.calls.load(Ordering::Relaxed),
                 counters.paired.load(Ordering::Relaxed),
+                counters.flashed.load(Ordering::Relaxed),
                 counters.direct_not_eligible.load(Ordering::Relaxed),
                 counters.no_generation.load(Ordering::Relaxed),
                 counters.pacer_plain.load(Ordering::Relaxed),
