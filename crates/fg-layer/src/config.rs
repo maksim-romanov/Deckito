@@ -29,6 +29,7 @@ pub struct Profile {
     pub debug_generated_late: bool,
     pub generated_marker: bool,
     pub force_fifo: bool,
+    pub immediate_present: bool,
 }
 
 impl Default for Profile {
@@ -50,6 +51,7 @@ impl Default for Profile {
             debug_generated_late: false,
             generated_marker: true,
             force_fifo: true,
+            immediate_present: false,
         }
     }
 }
@@ -102,6 +104,7 @@ impl Profile {
                 "debug_generated_late" => profile.debug_generated_late = value == "true",
                 "generated_marker" => profile.generated_marker = value == "true",
                 "force_fifo" => profile.force_fifo = value == "true",
+                "immediate_present" => profile.immediate_present = value == "true",
                 "real_fps_limit" => profile.real_fps_limit = integer()?.min(240) as u32,
                 _ => return Err(format!("line {}: unknown key {key}", number + 1)),
             }
@@ -173,6 +176,12 @@ mod tests {
     fn parses_real_fps_limit() {
         assert_eq!(Profile::parse("real_fps_limit = 30").unwrap().real_fps_limit, 30);
         assert_eq!(Profile::parse("").unwrap().real_fps_limit, 0);
+    }
+
+    #[test]
+    fn immediate_present_is_off_by_default() {
+        assert!(!Profile::parse("").unwrap().immediate_present);
+        assert!(Profile::parse("immediate_present = true").unwrap().immediate_present);
     }
 
     #[test]

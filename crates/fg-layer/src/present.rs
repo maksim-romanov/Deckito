@@ -216,6 +216,11 @@ pub(crate) struct PresentJob {
 
 pub(crate) fn run_present_job(job: PresentJob) {
     let _guard = QUEUE_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    execute_present_job(job);
+}
+
+/// Presents without taking `QUEUE_LOCK`: the caller already holds it (the present hook does).
+fn execute_present_job(job: PresentJob) {
     let semaphores = [vk::Semaphore::from_raw(job.wait)];
     let swapchains = [vk::SwapchainKHR::from_raw(job.swapchain)];
     let indices = [job.image_index];
@@ -328,8 +333,9 @@ pub(crate) unsafe fn present_scheduled(
         let semaphore = active.next_acquire_semaphore();
         let mut extra_index = 0u32;
         let mut result = vk::Result::NOT_READY;
+        let acquire_timeout = if profile.immediate_present { 100_000_000 } else { 0 };
         for _ in 0..4 {
-            result = acquire(tools.device.handle(), swapchain, 0, semaphore, vk::Fence::null(), &mut extra_index);
+            result = acquire(tools.device.handle(), swapchain, acquire_timeout, semaphore, vk::Fence::null(), &mut extra_index);
             if matches!(result, vk::Result::SUCCESS | vk::Result::SUBOPTIMAL_KHR) {
                 break;
             }
@@ -366,6 +372,12 @@ pub(crate) unsafe fn present_scheduled(
     let presenter = presenter();
     match paired {
         Some((extra_index, [generated_done, real_done])) => {
+            let generated_job = PresentJob { image_index: extra_index, wait: generated_done.as_raw(), ..real_job(wait) };
+            if profile.immediate_present {
+                execute_present_job(generated_job);
+                execute_present_job(real_job(real_done));
+                return Some(report);
+            }
             let hold = Duration::from_millis(30);
             let (generated_at, real_at) = if profile.debug_generated_late {
                 (now + hold, now)
@@ -374,10 +386,7 @@ pub(crate) unsafe fn present_scheduled(
             } else {
                 (now, schedule.show_real_at)
             };
-            presenter.schedule(
-                generated_at,
-                PresentJob { image_index: extra_index, wait: generated_done.as_raw(), ..real_job(wait) },
-            );
+            presenter.schedule(generated_at, generated_job);
             presenter.schedule(real_at, real_job(real_done));
         }
         None => presenter.schedule(now, real_job(wait)),
