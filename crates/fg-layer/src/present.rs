@@ -271,6 +271,18 @@ pub(crate) fn execute_present_job(job: PresentJob) {
     LAST_PRESENT.store(result.as_raw(), Ordering::Relaxed);
 }
 
+/// Moves `wanted` later when needed so two scheduled presents are at least `gap` apart.
+fn spaced(wanted: Instant, gap: Duration) -> Instant {
+    static LAST: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let at = match *last {
+        Some(previous) => wanted.max(previous + gap),
+        None => wanted,
+    };
+    *last = Some(at);
+    at
+}
+
 pub(crate) fn presenter() -> &'static presenter::Presenter<PresentJob> {
     static PRESENTER: OnceLock<presenter::Presenter<PresentJob>> = OnceLock::new();
     PRESENTER.get_or_init(|| presenter::Presenter::new(run_present_job))
@@ -425,6 +437,13 @@ pub(crate) unsafe fn present_scheduled(
                     micros => now + Duration::from_micros(micros as u64),
                 };
                 (now, real_at)
+            };
+            let (generated_at, real_at) = if profile.min_present_gap_micros > 0 {
+                let gap = Duration::from_micros(profile.min_present_gap_micros as u64);
+                let generated_at = spaced(generated_at, gap);
+                (generated_at, spaced(real_at.max(generated_at), gap))
+            } else {
+                (generated_at, real_at)
             };
             presenter.schedule(generated_at, generated_job);
             presenter.schedule(real_at, real_job(real_done));
