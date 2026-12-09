@@ -203,6 +203,13 @@ unsafe fn present_inner(
         return Ok(vk::Result::SUCCESS);
     }
     let (first, second) = if profile.synthetic_red_last { (real, red) } else { (red, real) };
+    if profile.synthetic_threaded {
+        let now = std::time::Instant::now();
+        let presenter = crate::present::presenter();
+        presenter.schedule(now, first);
+        presenter.schedule(now + std::time::Duration::from_micros(profile.synthetic_gap_micros as u64), second);
+        return Ok(vk::Result::SUCCESS);
+    }
     execute_present_job(first);
     if profile.synthetic_gap_micros > 0 {
         std::thread::sleep(std::time::Duration::from_micros(profile.synthetic_gap_micros as u64));

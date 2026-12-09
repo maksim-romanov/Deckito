@@ -34,6 +34,7 @@ pub struct Profile {
     pub synthetic_red_only: bool,
     pub synthetic_red_last: bool,
     pub synthetic_paint_real: bool,
+    pub synthetic_threaded: bool,
     pub synthetic_gap_micros: u32,
 }
 
@@ -61,6 +62,7 @@ impl Default for Profile {
             synthetic_red_only: false,
             synthetic_red_last: false,
             synthetic_paint_real: false,
+            synthetic_threaded: false,
             synthetic_gap_micros: 0,
         }
     }
@@ -116,6 +118,7 @@ impl Profile {
                 "force_fifo" => profile.force_fifo = value == "true",
                 "immediate_present" => profile.immediate_present = value == "true",
                 "synthetic" => profile.synthetic = value == "true",
+                "synthetic_threaded" => profile.synthetic_threaded = value == "true",
                 "synthetic_paint_real" => profile.synthetic_paint_real = value == "true",
                 "synthetic_red_last" => profile.synthetic_red_last = value == "true",
                 "synthetic_red_only" => profile.synthetic_red_only = value == "true",
