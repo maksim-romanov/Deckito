@@ -498,7 +498,7 @@ unsafe fn present_with_layer(
     limit_frame(&profile);
     let _guard = queue_guard();
     if profile.mode == config::Mode::Present && profile.synthetic {
-        if let Some(result) = crate::synthetic::present(queue, info, present) {
+        if let Some(result) = crate::synthetic::present(queue, info, present, &profile) {
             return result;
         }
     }

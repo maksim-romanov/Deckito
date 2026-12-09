@@ -7,6 +7,7 @@ use crate::state::*;
 use crate::swapchain::swapchain_images;
 use ash::vk;
 use ash::vk::Handle;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 const FENCE_TIMEOUT_NS: u64 = 200_000_000;
@@ -61,37 +62,60 @@ pub(crate) unsafe fn present(
     queue: vk::Queue,
     info: *const vk::PresentInfoKHR<'_>,
     present_function: vk::PFN_vkQueuePresentKHR,
+    profile: &crate::config::Profile,
 ) -> Option<vk::Result> {
+    static CALLS: AtomicU64 = AtomicU64::new(0);
+    static FALLBACKS: AtomicU64 = AtomicU64::new(0);
+    let calls = CALLS.fetch_add(1, Ordering::Relaxed) + 1;
+    let outcome = present_inner(queue, info, present_function, profile);
+    if let Err(reason) = outcome {
+        let fallbacks = FALLBACKS.fetch_add(1, Ordering::Relaxed) + 1;
+        if fallbacks <= 5 {
+            lock().append("layer.log", &format!("synthetic fallback #{fallbacks} at call {calls}: {reason}\n"));
+        }
+    } else if calls % 300 == 0 {
+        lock().append("layer.log", &format!("synthetic presents {calls}, fallbacks {}\n", FALLBACKS.load(Ordering::Relaxed)));
+    }
+    outcome.ok()
+}
+
+unsafe fn present_inner(
+    queue: vk::Queue,
+    info: *const vk::PresentInfoKHR<'_>,
+    present_function: vk::PFN_vkQueuePresentKHR,
+    profile: &crate::config::Profile,
+) -> Result<vk::Result, &'static str> {
     if (*info).swapchain_count != 1 {
-        return None;
+        return Err("swapchain count");
     }
     let swapchain = *(*info).p_swapchains;
     let image_index = *(*info).p_image_indices;
     let key = dispatch_key(queue.as_raw());
-    let (tools, fns, family) = {
+    let found = (|| {
         let state = lock();
         if !state.extended_swapchains.contains(&swapchain.as_raw()) {
-            return None;
+            return Err("swapchain not extended");
         }
-        (
-            state.tools.get(&key).cloned()?,
-            crate::registry::device_fns_by_key(key)?,
-            state.queue_families.get(&queue.as_raw()).copied()?,
-        )
-    };
-    let acquire = fns.acquire_next_image?;
-    let images = swapchain_images(&tools, swapchain).ok()?;
-    images.get(image_index as usize)?;
+        Ok((
+            state.tools.get(&key).cloned().ok_or("no tools")?,
+            crate::registry::device_fns_by_key(key).ok_or("no device fns")?,
+            state.queue_families.get(&queue.as_raw()).copied().ok_or("no queue family")?,
+        ))
+    })();
+    let (tools, fns, family) = found?;
+    let acquire = fns.acquire_next_image.ok_or("no acquire fn")?;
+    let images = swapchain_images(&tools, swapchain).map_err(|_| "swapchain images")?;
+    images.get(image_index as usize).ok_or("image index")?;
 
     let mut slot = RESOURCES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     if slot.is_none() {
-        *slot = Some(Resources::new(&tools.device, family).ok()?);
+        *slot = Some(Resources::new(&tools.device, family).map_err(|_| "resources")?);
     }
-    let resources = slot.as_mut()?;
+    let resources = slot.as_mut().ok_or("resources")?;
     let device = &tools.device;
     if resources.submitted {
-        device.wait_for_fences(&[resources.fence], true, FENCE_TIMEOUT_NS).ok()?;
-        device.reset_fences(&[resources.fence]).ok()?;
+        device.wait_for_fences(&[resources.fence], true, FENCE_TIMEOUT_NS).map_err(|_| "fence wait")?;
+        device.reset_fences(&[resources.fence]).map_err(|_| "fence reset")?;
         resources.submitted = false;
     }
 
@@ -99,9 +123,9 @@ pub(crate) unsafe fn present(
     let mut extra_index = 0u32;
     let acquired = acquire(device.handle(), swapchain, ACQUIRE_TIMEOUT_NS, acquire_semaphore, vk::Fence::null(), &mut extra_index);
     if !matches!(acquired, vk::Result::SUCCESS | vk::Result::SUBOPTIMAL_KHR) {
-        return None;
+        return Err("acquire failed");
     }
-    let target = *images.get(extra_index as usize)?;
+    let target = *images.get(extra_index as usize).ok_or("extra image")?;
 
     let color = vk::ImageSubresourceRange::default().aspect_mask(vk::ImageAspectFlags::COLOR).level_count(1).layer_count(1);
     let barrier = |old: vk::ImageLayout, new: vk::ImageLayout, from: vk::AccessFlags, to: vk::AccessFlags| {
@@ -119,7 +143,7 @@ pub(crate) unsafe fn present(
     device.begin_command_buffer(
         command_buffer,
         &vk::CommandBufferBeginInfo::default().flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT),
-    ).ok()?;
+    ).map_err(|_| "begin")?;
     device.cmd_pipeline_barrier(
         command_buffer, vk::PipelineStageFlags::ALL_COMMANDS, vk::PipelineStageFlags::TRANSFER,
         vk::DependencyFlags::empty(), &[], &[],
@@ -134,7 +158,7 @@ pub(crate) unsafe fn present(
         vk::DependencyFlags::empty(), &[], &[],
         &[barrier(vk::ImageLayout::TRANSFER_DST_OPTIMAL, vk::ImageLayout::PRESENT_SRC_KHR, vk::AccessFlags::TRANSFER_WRITE, vk::AccessFlags::empty())],
     );
-    device.end_command_buffer(command_buffer).ok()?;
+    device.end_command_buffer(command_buffer).map_err(|_| "end")?;
 
     let game_waits: &[vk::Semaphore] = if (*info).wait_semaphore_count == 0 || (*info).p_wait_semaphores.is_null() {
         &[]
@@ -153,7 +177,7 @@ pub(crate) unsafe fn present(
         .command_buffers(&buffers)
         .signal_semaphores(&pair);
     mark_submitted();
-    device.queue_submit(queue, &[submit], resources.fence).ok()?;
+    device.queue_submit(queue, &[submit], resources.fence).map_err(|_| "submit")?;
     resources.submitted = true;
     resources.next = (resources.next + 1) % RING;
 
@@ -165,6 +189,12 @@ pub(crate) unsafe fn present(
         wait: pair[0].as_raw(),
         present_mode: None,
     });
+    if profile.synthetic_red_only {
+        return Ok(vk::Result::SUCCESS);
+    }
+    if profile.synthetic_gap_micros > 0 {
+        std::thread::sleep(std::time::Duration::from_micros(profile.synthetic_gap_micros as u64));
+    }
     execute_present_job(PresentJob {
         present: present_function,
         queue: queue.as_raw(),
@@ -173,5 +203,5 @@ pub(crate) unsafe fn present(
         wait: pair[1].as_raw(),
         present_mode: None,
     });
-    Some(vk::Result::SUCCESS)
+    Ok(vk::Result::SUCCESS)
 }
