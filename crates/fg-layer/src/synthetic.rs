@@ -120,10 +120,12 @@ unsafe fn present_inner(
     }
 
     let acquire_semaphore = resources.acquires[resources.next];
-    let mut extra_index = 0u32;
-    let acquired = acquire(device.handle(), swapchain, ACQUIRE_TIMEOUT_NS, acquire_semaphore, vk::Fence::null(), &mut extra_index);
-    if !matches!(acquired, vk::Result::SUCCESS | vk::Result::SUBOPTIMAL_KHR) {
-        return Err("acquire failed");
+    let mut extra_index = image_index;
+    if !profile.synthetic_paint_real {
+        let acquired = acquire(device.handle(), swapchain, ACQUIRE_TIMEOUT_NS, acquire_semaphore, vk::Fence::null(), &mut extra_index);
+        if !matches!(acquired, vk::Result::SUCCESS | vk::Result::SUBOPTIMAL_KHR) {
+            return Err("acquire failed");
+        }
     }
     let target = *images.get(extra_index as usize).ok_or("extra image")?;
 
@@ -167,8 +169,10 @@ unsafe fn present_inner(
     };
     let mut waits: Vec<vk::Semaphore> = game_waits.to_vec();
     let mut stages: Vec<vk::PipelineStageFlags> = vec![vk::PipelineStageFlags::ALL_COMMANDS; waits.len()];
-    waits.push(acquire_semaphore);
-    stages.push(vk::PipelineStageFlags::TRANSFER);
+    if !profile.synthetic_paint_real {
+        waits.push(acquire_semaphore);
+        stages.push(vk::PipelineStageFlags::TRANSFER);
+    }
     let pair = resources.pairs[resources.next];
     let buffers = [command_buffer];
     let submit = vk::SubmitInfo::default()
@@ -190,6 +194,10 @@ unsafe fn present_inner(
         present_mode: None,
     };
     let real = PresentJob { image_index, wait: pair[1].as_raw(), ..red };
+    if profile.synthetic_paint_real {
+        execute_present_job(real);
+        return Ok(vk::Result::SUCCESS);
+    }
     if profile.synthetic_red_only {
         execute_present_job(red);
         return Ok(vk::Result::SUCCESS);
