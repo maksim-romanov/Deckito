@@ -28,6 +28,7 @@ pub struct Profile {
     pub debug_flash_real: bool,
     pub debug_generated_late: bool,
     pub generated_marker: bool,
+    pub force_fifo: bool,
 }
 
 impl Default for Profile {
@@ -48,6 +49,7 @@ impl Default for Profile {
             debug_flash_real: false,
             debug_generated_late: false,
             generated_marker: true,
+            force_fifo: true,
         }
     }
 }
@@ -99,6 +101,7 @@ impl Profile {
                 "debug_flash_real" => profile.debug_flash_real = value == "true",
                 "debug_generated_late" => profile.debug_generated_late = value == "true",
                 "generated_marker" => profile.generated_marker = value == "true",
+                "force_fifo" => profile.force_fifo = value == "true",
                 "real_fps_limit" => profile.real_fps_limit = integer()?.min(240) as u32,
                 _ => return Err(format!("line {}: unknown key {key}", number + 1)),
             }
@@ -170,6 +173,12 @@ mod tests {
     fn parses_real_fps_limit() {
         assert_eq!(Profile::parse("real_fps_limit = 30").unwrap().real_fps_limit, 30);
         assert_eq!(Profile::parse("").unwrap().real_fps_limit, 0);
+    }
+
+    #[test]
+    fn fifo_is_forced_by_default_and_can_be_switched_off() {
+        assert!(Profile::parse("").unwrap().force_fifo);
+        assert!(!Profile::parse("force_fifo = false").unwrap().force_fifo);
     }
 
     #[test]

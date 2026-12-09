@@ -17,7 +17,13 @@ pub(crate) unsafe extern "system" fn create_swapchain(
     allocator: *const vk::AllocationCallbacks<'_>,
     swapchain: *mut vk::SwapchainKHR,
 ) -> vk::Result {
-    let mode = guard::guarded(|| config::Mode::Off, || profile().mode);
+    let (mode, force_fifo) = guard::guarded(
+        || (config::Mode::Off, false),
+        || {
+            let current = profile();
+            (current.mode, current.force_fifo)
+        },
+    );
     let create = device_fns(device.as_raw()).create_swapchain.unwrap();
     let mut widened = *info;
     if mode != config::Mode::Off {
@@ -27,6 +33,9 @@ pub(crate) unsafe extern "system" fn create_swapchain(
     if mode == config::Mode::Present {
         widened.image_usage |= vk::ImageUsageFlags::TRANSFER_DST;
         widened.min_image_count += EXTRA_IMAGES;
+        if force_fifo {
+            widened.present_mode = vk::PresentModeKHR::FIFO;
+        }
         extended = true;
     }
     let mut result = create(device, &widened, allocator, swapchain);
