@@ -181,27 +181,24 @@ unsafe fn present_inner(
     resources.submitted = true;
     resources.next = (resources.next + 1) % RING;
 
-    execute_present_job(PresentJob {
+    let red = PresentJob {
         present: present_function,
         queue: queue.as_raw(),
         swapchain: swapchain.as_raw(),
         image_index: extra_index,
         wait: pair[0].as_raw(),
         present_mode: None,
-    });
+    };
+    let real = PresentJob { image_index, wait: pair[1].as_raw(), ..red };
     if profile.synthetic_red_only {
+        execute_present_job(red);
         return Ok(vk::Result::SUCCESS);
     }
+    let (first, second) = if profile.synthetic_red_last { (real, red) } else { (red, real) };
+    execute_present_job(first);
     if profile.synthetic_gap_micros > 0 {
         std::thread::sleep(std::time::Duration::from_micros(profile.synthetic_gap_micros as u64));
     }
-    execute_present_job(PresentJob {
-        present: present_function,
-        queue: queue.as_raw(),
-        swapchain: swapchain.as_raw(),
-        image_index,
-        wait: pair[1].as_raw(),
-        present_mode: None,
-    });
+    execute_present_job(second);
     Ok(vk::Result::SUCCESS)
 }
