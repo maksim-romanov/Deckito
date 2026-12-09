@@ -341,7 +341,8 @@ pub(crate) unsafe fn present_scheduled(
         if matches!(result, vk::Result::SUCCESS | vk::Result::SUBOPTIMAL_KHR) {
             let blitted = swapchain_images(&tools, swapchain).and_then(|images| {
                 let target = *images.get(extra_index as usize).ok_or("extra image index out of range")?;
-                active.blit_to(&tools.device, queue, target, semaphore, wait, profile.debug_flash).map(|pair| (extra_index, pair))
+                let flash_real = if profile.debug_flash_real { images.get(image_index as usize).copied() } else { None };
+                active.blit_to(&tools.device, queue, target, semaphore, wait, profile.debug_flash, flash_real).map(|pair| (extra_index, pair))
             });
             match blitted {
                 Ok(found) => {
@@ -365,11 +366,18 @@ pub(crate) unsafe fn present_scheduled(
     let presenter = presenter();
     match paired {
         Some((extra_index, [generated_done, real_done])) => {
+            let hold = Duration::from_millis(30);
+            let (generated_at, real_at) = if profile.debug_generated_late {
+                (now + hold, now)
+            } else if profile.debug_flash || profile.debug_flash_real {
+                (now, now + hold)
+            } else {
+                (now, schedule.show_real_at)
+            };
             presenter.schedule(
-                now,
+                generated_at,
                 PresentJob { image_index: extra_index, wait: generated_done.as_raw(), ..real_job(wait) },
             );
-            let real_at = if profile.debug_flash { now + Duration::from_millis(30) } else { schedule.show_real_at };
             presenter.schedule(real_at, real_job(real_done));
         }
         None => presenter.schedule(now, real_job(wait)),

@@ -25,6 +25,8 @@ pub struct Profile {
     pub real_fps_limit: u32,
     pub overlay: bool,
     pub debug_flash: bool,
+    pub debug_flash_real: bool,
+    pub debug_generated_late: bool,
 }
 
 impl Default for Profile {
@@ -42,6 +44,8 @@ impl Default for Profile {
             real_fps_limit: 0,
             overlay: false,
             debug_flash: false,
+            debug_flash_real: false,
+            debug_generated_late: false,
         }
     }
 }
@@ -90,6 +94,8 @@ impl Profile {
                 "longest_interval_ms" => profile.longest_interval_ms = integer()?,
                 "overlay" => profile.overlay = value == "true",
                 "debug_flash" => profile.debug_flash = value == "true",
+                "debug_flash_real" => profile.debug_flash_real = value == "true",
+                "debug_generated_late" => profile.debug_generated_late = value == "true",
                 "real_fps_limit" => profile.real_fps_limit = integer()?.min(240) as u32,
                 _ => return Err(format!("line {}: unknown key {key}", number + 1)),
             }
@@ -161,6 +167,14 @@ mod tests {
     fn parses_real_fps_limit() {
         assert_eq!(Profile::parse("real_fps_limit = 30").unwrap().real_fps_limit, 30);
         assert_eq!(Profile::parse("").unwrap().real_fps_limit, 0);
+    }
+
+    #[test]
+    fn parses_debug_switches() {
+        let profile = Profile::parse("debug_flash = true\ndebug_flash_real = true\ndebug_generated_late = true").unwrap();
+        assert!(profile.debug_flash && profile.debug_flash_real && profile.debug_generated_late);
+        let defaults = Profile::parse("").unwrap();
+        assert!(!defaults.debug_flash && !defaults.debug_flash_real && !defaults.debug_generated_late);
     }
 
     #[test]

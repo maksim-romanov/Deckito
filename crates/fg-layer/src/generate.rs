@@ -336,6 +336,7 @@ impl Generator {
         acquired: vk::Semaphore,
         wait: vk::Semaphore,
         flash: bool,
+        flash_real: Option<vk::Image>,
     ) -> Result<[vk::Semaphore; 2], String> {
         let command_buffer = self.blit_buffer;
         device
@@ -385,6 +386,28 @@ impl Generator {
             device.cmd_clear_color_image(
                 command_buffer, target, vk::ImageLayout::TRANSFER_DST_OPTIMAL,
                 &vk::ClearColorValue { float32: [1.0, 0.0, 0.0, 1.0] }, &[color],
+            );
+        }
+        if let Some(real) = flash_real {
+            let to_clear = [barrier(
+                real, vk::ImageLayout::PRESENT_SRC_KHR, vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                vk::AccessFlags::MEMORY_READ, vk::AccessFlags::TRANSFER_WRITE,
+            )];
+            device.cmd_pipeline_barrier(
+                command_buffer, vk::PipelineStageFlags::TRANSFER, vk::PipelineStageFlags::TRANSFER,
+                vk::DependencyFlags::empty(), &[], &[], &to_clear,
+            );
+            device.cmd_clear_color_image(
+                command_buffer, real, vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                &vk::ClearColorValue { float32: [1.0, 0.0, 0.0, 1.0] }, &[color],
+            );
+            let back = [barrier(
+                real, vk::ImageLayout::TRANSFER_DST_OPTIMAL, vk::ImageLayout::PRESENT_SRC_KHR,
+                vk::AccessFlags::TRANSFER_WRITE, vk::AccessFlags::MEMORY_READ,
+            )];
+            device.cmd_pipeline_barrier(
+                command_buffer, vk::PipelineStageFlags::TRANSFER, vk::PipelineStageFlags::TRANSFER,
+                vk::DependencyFlags::empty(), &[], &[], &back,
             );
         }
         let after = [
