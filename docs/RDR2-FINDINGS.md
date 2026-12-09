@@ -141,3 +141,10 @@ What moves the number: `real_delay_micros = 22000` gives 70 flips/s, but the gen
 Isolated stand (headless gamescope + vkcube + `synthetic = true`) shows extra presents displayed, so the loss is specific to the DRM session. Backend counters do not work on the headless backend.
 
 Open: why gamescope displays only ~half of the extra commits; candidates are `VK_EXT_present_timing` feedback per present and display-timed pacing as in FSR3 frame interpolation.
+
+### Game-side tuning, 2026-12-09
+
+- `PROTON_NO_NTSYNC=1` in the launch option: real fps 28.6 -> 38.5 at the same spot (p50 frame 35 -> 25 ms, longest frame 66 -> 40-52 ms). GE-Proton11 enables ntsync by default; it hurts RDR2 here.
+- Lower treeQuality (Low), lodScale 0.60, grassLod 0.30-0.60 added about 5 fps in dense forest; grassLod 0.30 showed grass popping under the feet, 0.60 is the compromise.
+- ssao Low plus negative ped/vehicle LodBias produced visible noise on generated frames; reverted.
+- vm.page-cluster 0 / swappiness 150 / watermark_scale_factor 125 and pinning the Rockstar helpers to one thread did not change the fps.
