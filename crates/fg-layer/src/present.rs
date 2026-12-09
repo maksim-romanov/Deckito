@@ -220,7 +220,7 @@ pub(crate) fn run_present_job(job: PresentJob) {
 }
 
 /// Presents without taking `QUEUE_LOCK`: the caller already holds it (the present hook does).
-fn execute_present_job(job: PresentJob) {
+pub(crate) fn execute_present_job(job: PresentJob) {
     let semaphores = [vk::Semaphore::from_raw(job.wait)];
     let swapchains = [vk::SwapchainKHR::from_raw(job.swapchain)];
     let indices = [job.image_index];
@@ -497,6 +497,11 @@ unsafe fn present_with_layer(
     }
     limit_frame(&profile);
     let _guard = queue_guard();
+    if profile.mode == config::Mode::Present && profile.synthetic {
+        if let Some(result) = crate::synthetic::present(queue, info, present) {
+            return result;
+        }
+    }
     let copy_done = copy_inputs(queue, info, profile.overlay);
     let generated = match copy_done {
         Some(copied) if profile.mode != config::Mode::Off => generate_frame(queue, info, copied, &profile),

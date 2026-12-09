@@ -19,6 +19,7 @@ mod steam_limit;
 mod store;
 mod swapchain;
 mod sync;
+mod synthetic;
 #[cfg(test)]
 mod tests;
 mod timing;
