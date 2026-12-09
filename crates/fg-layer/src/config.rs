@@ -36,6 +36,7 @@ pub struct Profile {
     pub synthetic_paint_real: bool,
     pub synthetic_threaded: bool,
     pub present_via_top: bool,
+    pub real_delay_micros: u32,
     pub synthetic_gap_micros: u32,
 }
 
@@ -65,6 +66,7 @@ impl Default for Profile {
             synthetic_paint_real: false,
             synthetic_threaded: false,
             present_via_top: false,
+            real_delay_micros: 0,
             synthetic_gap_micros: 0,
         }
     }
@@ -120,6 +122,7 @@ impl Profile {
                 "force_fifo" => profile.force_fifo = value == "true",
                 "immediate_present" => profile.immediate_present = value == "true",
                 "synthetic" => profile.synthetic = value == "true",
+                "real_delay_micros" => profile.real_delay_micros = integer()?.min(100_000) as u32,
                 "present_via_top" => profile.present_via_top = value == "true",
                 "synthetic_threaded" => profile.synthetic_threaded = value == "true",
                 "synthetic_paint_real" => profile.synthetic_paint_real = value == "true",
@@ -197,6 +200,12 @@ mod tests {
     fn parses_real_fps_limit() {
         assert_eq!(Profile::parse("real_fps_limit = 30").unwrap().real_fps_limit, 30);
         assert_eq!(Profile::parse("").unwrap().real_fps_limit, 0);
+    }
+
+    #[test]
+    fn parses_real_delay() {
+        assert_eq!(Profile::parse("real_delay_micros = 16000").unwrap().real_delay_micros, 16000);
+        assert_eq!(Profile::parse("").unwrap().real_delay_micros, 0);
     }
 
     #[test]

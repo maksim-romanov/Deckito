@@ -420,7 +420,11 @@ pub(crate) unsafe fn present_scheduled(
             } else if profile.debug_flash || profile.debug_flash_real {
                 (now, now + hold)
             } else {
-                (now, schedule.show_real_at)
+                let real_at = match profile.real_delay_micros {
+                    0 => schedule.show_real_at,
+                    micros => now + Duration::from_micros(micros as u64),
+                };
+                (now, real_at)
             };
             presenter.schedule(generated_at, generated_job);
             presenter.schedule(real_at, real_job(real_done));
