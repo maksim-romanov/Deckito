@@ -23,3 +23,7 @@ cd reference && uv sync && uv run pytest
 ```
 
 License: MIT.
+
+## Deck tooling
+
+`tools/deck/`: `inputd.py` (virtual keyboard fed through `/tmp/inputd.fifo`, run with `systemd-run --user`), `measure-flips.sh` (display flips/s per profile), `screenshot.sh`, `restart-game.sh`.

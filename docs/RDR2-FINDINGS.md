@@ -117,3 +117,27 @@ Quality on three consecutive frames (build B from A and C with gap of two real f
 | 11000-11002 | 3 px | 29.3 dB | 38.8 dB | 38.8 dB |
 
 Slow and medium motion is near-indistinguishable (39 dB). Fast camera pans are weak: flow barely beats averaging, and the depth rule changes nothing measurable on these triplets.
+
+### Presenting generated frames in the game, 2026-12-09
+
+State: `mode = present`, `force_fifo = true`, Vulkan, gamescope session. Display flips per second (gamescope `backend_info`, "Total Presents Completed", see `tools/deck/measure-flips.sh`):
+
+| Mode | Flips/s |
+|---|---|
+| layer off | 44-48 |
+| layer on | 58-63 (layer presents ~82/s, real 41-42/s) |
+
+About half of the generated frames reach the display: +35-40% smoothness, not 2x.
+
+Measurement notes:
+- PipeWire capture and `gamescopectl screenshot` return the newest commit, so a generated frame presented before the real one is never seen (red-first 0/40, red-last 40/40, real frame painted red 40/40). Not valid for counting generated frames.
+- The `fps=` line in gamescope's `stats.pipe` is not the displayed rate (49 with ~40 presents).
+- gamescope output is readable: `journalctl --user -u gamescope-session`; no per-commit decisions are logged by this build.
+
+Ruled out by flips: gap between the two presents (1-21 ms), present style (`immediate_present`, worker thread), `present_via_top`, layer order (layer above gamescope WSI via `VK_INSTANCE_LAYERS`), the gamescope fps limiter (0/60/90/120), missed vblanks (0 in the journal).
+
+What moves the number: `real_delay_micros = 22000` gives 70 flips/s, but the generated frame then stays 22 ms and the real one 2 ms (uneven pacing), so it is off by default.
+
+Isolated stand (headless gamescope + vkcube + `synthetic = true`) shows extra presents displayed, so the loss is specific to the DRM session. Backend counters do not work on the headless backend.
+
+Open: why gamescope displays only ~half of the extra commits; candidates are `VK_EXT_present_timing` feedback per present and display-timed pacing as in FSR3 frame interpolation.
