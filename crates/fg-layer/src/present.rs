@@ -365,7 +365,8 @@ pub(crate) unsafe fn present_scheduled(
                 now,
                 PresentJob { image_index: extra_index, wait: generated_done.as_raw(), ..real_job(wait) },
             );
-            presenter.schedule(schedule.show_real_at, real_job(real_done));
+            let real_at = if profile.debug_flash { now + Duration::from_millis(30) } else { schedule.show_real_at };
+            presenter.schedule(real_at, real_job(real_done));
         }
         None => presenter.schedule(now, real_job(wait)),
     }
