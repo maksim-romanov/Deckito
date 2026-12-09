@@ -35,6 +35,7 @@ pub struct Profile {
     pub synthetic_red_last: bool,
     pub synthetic_paint_real: bool,
     pub synthetic_threaded: bool,
+    pub present_via_top: bool,
     pub synthetic_gap_micros: u32,
 }
 
@@ -63,6 +64,7 @@ impl Default for Profile {
             synthetic_red_last: false,
             synthetic_paint_real: false,
             synthetic_threaded: false,
+            present_via_top: false,
             synthetic_gap_micros: 0,
         }
     }
@@ -118,6 +120,7 @@ impl Profile {
                 "force_fifo" => profile.force_fifo = value == "true",
                 "immediate_present" => profile.immediate_present = value == "true",
                 "synthetic" => profile.synthetic = value == "true",
+                "present_via_top" => profile.present_via_top = value == "true",
                 "synthetic_threaded" => profile.synthetic_threaded = value == "true",
                 "synthetic_paint_real" => profile.synthetic_paint_real = value == "true",
                 "synthetic_red_last" => profile.synthetic_red_last = value == "true",
@@ -194,6 +197,12 @@ mod tests {
     fn parses_real_fps_limit() {
         assert_eq!(Profile::parse("real_fps_limit = 30").unwrap().real_fps_limit, 30);
         assert_eq!(Profile::parse("").unwrap().real_fps_limit, 0);
+    }
+
+    #[test]
+    fn present_via_top_is_off_by_default() {
+        assert!(!Profile::parse("").unwrap().present_via_top);
+        assert!(Profile::parse("present_via_top = true").unwrap().present_via_top);
     }
 
     #[test]

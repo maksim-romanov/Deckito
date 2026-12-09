@@ -205,6 +205,32 @@ unsafe fn overlay_image(
     images.get(*(*info).p_image_indices as usize).copied()
 }
 
+static VIA_TOP: AtomicBool = AtomicBool::new(false);
+
+thread_local! {
+    static PASS_THROUGH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+extern "C" {
+    fn dlopen(name: *const std::ffi::c_char, flags: i32) -> *mut std::ffi::c_void;
+    fn dlsym(handle: *mut std::ffi::c_void, name: *const std::ffi::c_char) -> *mut std::ffi::c_void;
+}
+
+/// The loader's own `vkQueuePresentKHR`, which enters the layer chain at the top so layers above
+/// this one (the gamescope WSI) see the present too.
+fn top_present() -> Option<vk::PFN_vkQueuePresentKHR> {
+    static TOP: OnceLock<Option<usize>> = OnceLock::new();
+    let address = TOP.get_or_init(|| unsafe {
+        let library = dlopen(c"libvulkan.so.1".as_ptr(), 1 | 4);
+        if library.is_null() {
+            return None;
+        }
+        let symbol = dlsym(library, c"vkQueuePresentKHR".as_ptr());
+        (!symbol.is_null()).then_some(symbol as usize)
+    });
+    address.map(|address| unsafe { std::mem::transmute::<usize, vk::PFN_vkQueuePresentKHR>(address) })
+}
+
 pub(crate) struct PresentJob {
     pub(crate) present: vk::PFN_vkQueuePresentKHR,
     pub(crate) queue: u64,
@@ -230,7 +256,17 @@ pub(crate) fn execute_present_job(job: PresentJob) {
     if job.present_mode.is_some() {
         info = info.push_next(&mut mode_info);
     }
-    let result = unsafe { (job.present)(vk::Queue::from_raw(job.queue), &info) };
+    let result = unsafe {
+        match top_present().filter(|_| VIA_TOP.load(Ordering::Relaxed)) {
+            Some(top) => {
+                PASS_THROUGH.with(|flag| flag.set(true));
+                let result = top(vk::Queue::from_raw(job.queue), &info);
+                PASS_THROUGH.with(|flag| flag.set(false));
+                result
+            }
+            None => (job.present)(vk::Queue::from_raw(job.queue), &info),
+        }
+    };
     crate::timing::record_interval(&crate::timing::SHOWN_INTERVAL, &crate::timing::LAST_SHOWN, &crate::overlay::SHOWN_EMA_MICROS);
     LAST_PRESENT.store(result.as_raw(), Ordering::Relaxed);
 }
@@ -470,6 +506,11 @@ pub(crate) unsafe extern "system" fn queue_present(queue: vk::Queue, info: *cons
     if guard::disabled() {
         return present(queue, info);
     }
+    if PASS_THROUGH.with(|flag| flag.get()) {
+        let mut plain = *info;
+        plain.p_next = std::ptr::null();
+        return present(queue, &plain);
+    }
     LAYER_SUBMITTED.store(false, Ordering::Relaxed);
     crate::timing::record_interval(&crate::timing::REAL_INTERVAL, &crate::timing::LAST_REAL, &crate::overlay::REAL_EMA_MICROS);
     let entered = Instant::now();
@@ -492,6 +533,7 @@ unsafe fn present_with_layer(
     info: *const vk::PresentInfoKHR<'_>,
 ) -> vk::Result {
     let profile = profile();
+    VIA_TOP.store(profile.present_via_top, Ordering::Relaxed);
     if profile.mode == config::Mode::Present {
         crate::steam_limit::start();
     }
