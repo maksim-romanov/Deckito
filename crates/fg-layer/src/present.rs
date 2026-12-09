@@ -206,6 +206,7 @@ unsafe fn overlay_image(
 }
 
 static VIA_TOP: AtomicBool = AtomicBool::new(false);
+pub(crate) static SHOWN_TOTAL: AtomicU64 = AtomicU64::new(0);
 
 thread_local! {
     static PASS_THROUGH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -269,6 +270,7 @@ pub(crate) fn execute_present_job(job: PresentJob) {
     };
     crate::timing::record_interval(&crate::timing::SHOWN_INTERVAL, &crate::timing::LAST_SHOWN, &crate::overlay::SHOWN_EMA_MICROS);
     LAST_PRESENT.store(result.as_raw(), Ordering::Relaxed);
+    SHOWN_TOTAL.fetch_add(1, Ordering::Relaxed);
 }
 
 /// Moves `wanted` later when needed so two scheduled presents are at least `gap` apart.
@@ -608,6 +610,11 @@ unsafe fn present_with_layer(
             state.dump_frames = fresh;
         }
         state.frame += 1;
+        if state.frame % 60 == 0 {
+            let millis = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|elapsed| elapsed.as_millis()).unwrap_or(0);
+            let line = format!("counters frame={} shown={} ms={}\n", state.frame, SHOWN_TOTAL.load(Ordering::Relaxed), millis);
+            state.append("counters.log", &line);
+        }
         let analyse = state.roles.is_none() && !state.copy_disabled && state.frame % 120 == 60;
         state.capture = state.capture_frames.contains(&state.frame) || analyse;
         CAPTURING.store(state.capture, Ordering::Relaxed);
