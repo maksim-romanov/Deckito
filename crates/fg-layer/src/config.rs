@@ -27,6 +27,7 @@ pub struct Profile {
     pub debug_flash: bool,
     pub debug_flash_real: bool,
     pub debug_generated_late: bool,
+    pub generated_marker: bool,
 }
 
 impl Default for Profile {
@@ -46,6 +47,7 @@ impl Default for Profile {
             debug_flash: false,
             debug_flash_real: false,
             debug_generated_late: false,
+            generated_marker: true,
         }
     }
 }
@@ -96,6 +98,7 @@ impl Profile {
                 "debug_flash" => profile.debug_flash = value == "true",
                 "debug_flash_real" => profile.debug_flash_real = value == "true",
                 "debug_generated_late" => profile.debug_generated_late = value == "true",
+                "generated_marker" => profile.generated_marker = value == "true",
                 "real_fps_limit" => profile.real_fps_limit = integer()?.min(240) as u32,
                 _ => return Err(format!("line {}: unknown key {key}", number + 1)),
             }
@@ -167,6 +170,12 @@ mod tests {
     fn parses_real_fps_limit() {
         assert_eq!(Profile::parse("real_fps_limit = 30").unwrap().real_fps_limit, 30);
         assert_eq!(Profile::parse("").unwrap().real_fps_limit, 0);
+    }
+
+    #[test]
+    fn marker_is_on_by_default_and_can_be_switched_off() {
+        assert!(Profile::parse("").unwrap().generated_marker);
+        assert!(!Profile::parse("generated_marker = false").unwrap().generated_marker);
     }
 
     #[test]

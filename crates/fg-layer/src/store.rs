@@ -39,6 +39,65 @@ struct OverlayBuffer {
 
 const OVERLAY_HALF_BYTES: u64 = (crate::overlay::MAX_WIDTH * crate::overlay::MAX_HEIGHT * 4) as u64;
 
+/// Host-visible, coherent, persistently mapped transfer-source buffer.
+pub struct HostBuffer {
+    pub buffer: vk::Buffer,
+    pub memory: vk::DeviceMemory,
+    pub pointer: *mut u8,
+}
+
+// The mapped pointer is only used under the global state lock, one thread at a time.
+unsafe impl Send for HostBuffer {}
+
+impl HostBuffer {
+    pub unsafe fn new(
+        device: &ash::Device,
+        memory_properties: &vk::PhysicalDeviceMemoryProperties,
+        size: u64,
+    ) -> Result<HostBuffer, String> {
+        let buffer = device
+            .create_buffer(&vk::BufferCreateInfo::default().size(size).usage(vk::BufferUsageFlags::TRANSFER_SRC), None)
+            .map_err(describe)?;
+        let requirements = device.get_buffer_memory_requirements(buffer);
+        let wanted = vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT;
+        let memory_type = (0..memory_properties.memory_type_count).find(|&candidate| {
+            requirements.memory_type_bits & (1 << candidate) != 0
+                && memory_properties.memory_types[candidate as usize].property_flags.contains(wanted)
+        });
+        let Some(memory_type) = memory_type else {
+            device.destroy_buffer(buffer, None);
+            return Err("no host visible memory".into());
+        };
+        let memory = match device.allocate_memory(
+            &vk::MemoryAllocateInfo::default().allocation_size(requirements.size).memory_type_index(memory_type),
+            None,
+        ) {
+            Ok(memory) => memory,
+            Err(error) => {
+                device.destroy_buffer(buffer, None);
+                return Err(describe(error));
+            }
+        };
+        let mapped = device
+            .bind_buffer_memory(buffer, memory, 0)
+            .and_then(|_| device.map_memory(memory, 0, vk::WHOLE_SIZE, vk::MemoryMapFlags::empty()));
+        match mapped {
+            Ok(pointer) => Ok(HostBuffer { buffer, memory, pointer: pointer as *mut u8 }),
+            Err(error) => {
+                device.destroy_buffer(buffer, None);
+                device.free_memory(memory, None);
+                Err(describe(error))
+            }
+        }
+    }
+
+    pub unsafe fn destroy(self, device: &ash::Device) {
+        device.unmap_memory(self.memory);
+        device.destroy_buffer(self.buffer, None);
+        device.free_memory(self.memory, None);
+    }
+}
+
 pub struct Store {
     overlay: Option<OverlayBuffer>,
     pub id: u64,
@@ -121,46 +180,10 @@ impl Store {
         device: &ash::Device,
         memory_properties: &vk::PhysicalDeviceMemoryProperties,
     ) -> Result<OverlayBuffer, String> {
-        let buffer = device
-            .create_buffer(
-                &vk::BufferCreateInfo::default().size(OVERLAY_HALF_BYTES * 2).usage(vk::BufferUsageFlags::TRANSFER_SRC),
-                None,
-            )
-            .map_err(describe)?;
-        let requirements = device.get_buffer_memory_requirements(buffer);
-        let wanted = vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT;
-        let memory_type = (0..memory_properties.memory_type_count).find(|&candidate| {
-            requirements.memory_type_bits & (1 << candidate) != 0
-                && memory_properties.memory_types[candidate as usize].property_flags.contains(wanted)
-        });
-        let Some(memory_type) = memory_type else {
-            device.destroy_buffer(buffer, None);
-            return Err("no host visible memory".into());
-        };
-        let allocated = device.allocate_memory(
-            &vk::MemoryAllocateInfo::default().allocation_size(requirements.size).memory_type_index(memory_type),
-            None,
-        );
-        let memory = match allocated {
-            Ok(memory) => memory,
-            Err(error) => {
-                device.destroy_buffer(buffer, None);
-                return Err(describe(error));
-            }
-        };
-        let mapped = device
-            .bind_buffer_memory(buffer, memory, 0)
-            .and_then(|_| device.map_memory(memory, 0, vk::WHOLE_SIZE, vk::MemoryMapFlags::empty()));
-        match mapped {
-            Ok(pointer) => Ok(OverlayBuffer {
-                buffer, memory, mapped: MappedBytes(pointer as *mut u8), active: 0, width: 0, height: 0, visible: false,
-            }),
-            Err(error) => {
-                device.destroy_buffer(buffer, None);
-                device.free_memory(memory, None);
-                Err(describe(error))
-            }
-        }
+        let host = HostBuffer::new(device, memory_properties, OVERLAY_HALF_BYTES * 2)?;
+        Ok(OverlayBuffer {
+            buffer: host.buffer, memory: host.memory, mapped: MappedBytes(host.pointer), active: 0, width: 0, height: 0, visible: false,
+        })
     }
 
     /// Replaces the strip drawn on the next frames.

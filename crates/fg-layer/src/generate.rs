@@ -1,11 +1,13 @@
 //! Runs the fg-gpu passes on the layer's queue for the frame that was just copied.
 
 use crate::config::Profile;
-use crate::store::{Store, INPUTS};
+use crate::store::{HostBuffer, Store, INPUTS};
 use ash::vk;
 use std::time::Duration;
 
 const FENCE_TIMEOUT_NS: u64 = 200_000_000;
+const MARKER_RADIUS: i32 = 24;
+const MARKER_MARGIN: i32 = 16;
 
 pub struct Generator {
     pub store_id: u64,
@@ -29,6 +31,7 @@ pub struct Generator {
     next_pair: usize,
     acquires: [vk::Semaphore; 3],
     next_acquire: usize,
+    marker: Option<HostBuffer>,
     pub gpu_nanos: f64,
     pub gpu_count: u64,
 }
@@ -96,6 +99,7 @@ impl Generator {
             next_pair: 0,
             acquires: [vk::Semaphore::null(); 3],
             next_acquire: 0,
+            marker: None,
             gpu_nanos: 0.0,
             gpu_count: 0,
         };
@@ -138,6 +142,12 @@ impl Generator {
             )
             .map_err(describe)?[0];
         self.blit_fence = device.create_fence(&vk::FenceCreateInfo::default(), None).map_err(describe)?;
+        let marker_row = HostBuffer::new(device, memory, 256)?;
+        let red_pixel = [0u8, 0, 255, 255];
+        for pixel in 0..(2 * MARKER_RADIUS + 1) as usize {
+            std::ptr::copy_nonoverlapping(red_pixel.as_ptr(), marker_row.pointer.add(pixel * 4), 4);
+        }
+        self.marker = Some(marker_row);
         for semaphore in self.acquires.iter_mut() {
             *semaphore = device.create_semaphore(&vk::SemaphoreCreateInfo::default(), None).map_err(describe)?;
         }
@@ -337,6 +347,7 @@ impl Generator {
         wait: vk::Semaphore,
         flash: bool,
         flash_real: Option<vk::Image>,
+        marker: bool,
     ) -> Result<[vk::Semaphore; 2], String> {
         let command_buffer = self.blit_buffer;
         device
@@ -386,6 +397,23 @@ impl Generator {
             device.cmd_clear_color_image(
                 command_buffer, target, vk::ImageLayout::TRANSFER_DST_OPTIMAL,
                 &vk::ClearColorValue { float32: [1.0, 0.0, 0.0, 1.0] }, &[color],
+            );
+        }
+        if let (true, Some(row)) = (marker, self.marker.as_ref()) {
+            let center_x = self.extent.width as i32 - MARKER_MARGIN - MARKER_RADIUS;
+            let center_y = MARKER_MARGIN + MARKER_RADIUS;
+            let layers = vk::ImageSubresourceLayers::default().aspect_mask(vk::ImageAspectFlags::COLOR).layer_count(1);
+            let regions: Vec<vk::BufferImageCopy> = (-MARKER_RADIUS..=MARKER_RADIUS)
+                .map(|offset_y| {
+                    let half = ((MARKER_RADIUS * MARKER_RADIUS - offset_y * offset_y) as f32).sqrt() as i32;
+                    vk::BufferImageCopy::default()
+                        .image_subresource(layers)
+                        .image_offset(vk::Offset3D { x: center_x - half, y: center_y + offset_y, z: 0 })
+                        .image_extent(vk::Extent3D { width: (2 * half + 1) as u32, height: 1, depth: 1 })
+                })
+                .collect();
+            device.cmd_copy_buffer_to_image(
+                command_buffer, row.buffer, target, vk::ImageLayout::TRANSFER_DST_OPTIMAL, &regions,
             );
         }
         if let Some(real) = flash_real {
@@ -467,6 +495,9 @@ impl Generator {
         }
         if self.blit_fence != vk::Fence::null() {
             device.destroy_fence(self.blit_fence, None);
+        }
+        if let Some(row) = self.marker.take() {
+            row.destroy(device);
         }
         if let Some(view) = self.swapchain_view.take() {
             device.destroy_image_view(view, None);

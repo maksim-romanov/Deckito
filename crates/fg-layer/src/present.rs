@@ -342,7 +342,7 @@ pub(crate) unsafe fn present_scheduled(
             let blitted = swapchain_images(&tools, swapchain).and_then(|images| {
                 let target = *images.get(extra_index as usize).ok_or("extra image index out of range")?;
                 let flash_real = if profile.debug_flash_real { images.get(image_index as usize).copied() } else { None };
-                active.blit_to(&tools.device, queue, target, semaphore, wait, profile.debug_flash, flash_real).map(|pair| (extra_index, pair))
+                active.blit_to(&tools.device, queue, target, semaphore, wait, profile.debug_flash, flash_real, profile.generated_marker).map(|pair| (extra_index, pair))
             });
             match blitted {
                 Ok(found) => {
