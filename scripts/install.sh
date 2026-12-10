@@ -1,5 +1,5 @@
 #!/bin/bash
-# Installs deck-framegen on a Steam Deck. Run it on the Deck from the unpacked release folder.
+# Installs Deckito on a Steam Deck. Run it on the Deck from the unpacked release folder.
 #   ./install.sh                 layer only
 #   ./install.sh --with-plugin   also the Decky plugin (asks for the sudo password)
 set -euo pipefail
@@ -22,20 +22,36 @@ case "$library_dir" in
   *[!A-Za-z0-9._/-]*) echo "unsupported characters in $library_dir" >&2; exit 1 ;;
 esac
 
-for file in libfg_layer.so VkLayer_DECKFG_framegen.json; do
+for file in libfg_layer.so VkLayer_DECKFG_framegen.json VERSION SHA256SUMS; do
   [ -f "$here/$file" ] || { echo "missing $file next to install.sh" >&2; exit 1; }
 done
-if pgrep -x 'RDR2.exe' >/dev/null 2>&1; then
-  echo "RDR2 is running; close the game first." >&2
-  exit 1
-fi
 
-mkdir -p "$library_dir" "$layer_dir" "$config/deck-framegen/profiles"
+checked=(libfg_layer.so VkLayer_DECKFG_framegen.json VERSION)
+$with_plugin && checked+=(deckito-control.zip)
+for file in "${checked[@]}"; do
+  [ "$(grep -cF " $file" "$here/SHA256SUMS")" = 1 ] || { echo "SHA256SUMS has no entry for $file" >&2; exit 1; }
+  (cd "$here" && grep -F " $file" SHA256SUMS | sha256sum -c --quiet -) || { echo "checksum mismatch for $file" >&2; exit 1; }
+done
+
+profiles="$config/deck-framegen/profiles"
+for comm in /proc/[0-9]*/comm; do
+  name="$(cat "$comm" 2>/dev/null)" || continue
+  stem="$(printf '%s' "${name%.*}" | tr '[:upper:]' '[:lower:]')"
+  if [ -n "$stem" ] && [ -f "$profiles/$stem.toml" ]; then
+    echo "$name is running and has a Deckito profile; close the game first." >&2
+    exit 1
+  fi
+done
+
+mkdir -p "$library_dir" "$layer_dir" "$profiles"
 install -m755 "$here/libfg_layer.so" "$library_dir/libfg_layer.so"
-sed "s|@LIBRARY_PATH@|$library_dir/libfg_layer.so|" "$here/VkLayer_DECKFG_framegen.json" > "$manifest"
-rm -f "$layer_dir/VkLayer_DECKFG_diag.json"
+install -m644 "$here/VERSION" "$library_dir/VERSION"
+manifest_temporary="$(mktemp "$layer_dir/.manifest.XXXXXX")"
+sed "s|@LIBRARY_PATH@|$library_dir/libfg_layer.so|" "$here/VkLayer_DECKFG_framegen.json" > "$manifest_temporary"
+chmod 644 "$manifest_temporary"
+mv -f "$manifest_temporary" "$manifest"
 
-profile="$config/deck-framegen/profiles/rdr2.toml"
+profile="$profiles/rdr2.toml"
 if [ ! -f "$profile" ]; then
   cp "$here/rdr2.toml" "$profile"
 fi
@@ -45,13 +61,26 @@ echo "manifest:        $manifest"
 echo "profile:         $profile"
 
 if $with_plugin; then
-  plugin_zip="$here/deck-framegen-control.zip"
-  [ -f "$plugin_zip" ] || { echo "missing deck-framegen-control.zip" >&2; exit 1; }
-  target="$HOME/homebrew/plugins/deck-framegen-control"
+  plugin_zip="$here/deckito-control.zip"
+  [ -f "$plugin_zip" ] || { echo "missing deckito-control.zip" >&2; exit 1; }
+  plugins="$HOME/homebrew/plugins"
   stage="$(mktemp -d)"
   trap 'rm -rf "$stage"' EXIT
   unzip -q "$plugin_zip" -d "$stage"
-  sudo bash -c 'rm -rf "$2" && mkdir -p "$(dirname "$2")" && cp -a "$1/deck-framegen-control" "$2" && chown -R root:root "$2" && systemctl restart plugin_loader' _ "$stage" "$target"
+  [ -d "$stage/deckito-control" ] || { echo "deckito-control.zip has no deckito-control folder" >&2; exit 1; }
+  [ -z "$(find "$stage" -type l -print -quit)" ] || { echo "deckito-control.zip contains symlinks" >&2; exit 1; }
+  target="$plugins/deckito-control"
+  sudo bash -euc '
+    stage=$1 plugins=$2 target=$3
+    mkdir -p "$plugins"
+    rm -rf "$target.new" "$target.old"
+    cp -a "$stage/deckito-control" "$target.new"
+    chown -R root:root "$target.new"
+    [ ! -e "$target" ] || mv "$target" "$target.old"
+    mv "$target.new" "$target"
+    rm -rf "$target.old" "$plugins/deck-framegen-control"
+    systemctl restart plugin_loader
+  ' _ "$stage" "$plugins" "$target"
   echo "plugin installed: $target"
 else
   echo "Decky plugin not installed (run again with --with-plugin, or use the launch option by hand)."

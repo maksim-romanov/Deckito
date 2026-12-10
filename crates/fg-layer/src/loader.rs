@@ -4,10 +4,10 @@ use std::ffi::{c_char, c_void, CStr};
 use std::mem::transmute;
 
 use crate::dump;
-use crate::present::*;
 use crate::lifetime::*;
-use crate::registry::*;
+use crate::present::*;
 use crate::probe::*;
+use crate::registry::*;
 use crate::state::*;
 use crate::swapchain::*;
 use crate::sync::*;
@@ -96,8 +96,12 @@ extern "C" {
 
 /// Name of the shared object that contains `address`, for logging which layer sits below this one.
 pub(crate) fn library_of(address: usize) -> String {
-    let mut info = DlInfo { file_name: std::ptr::null(), base: std::ptr::null_mut(), symbol_name: std::ptr::null(),
-        symbol_address: std::ptr::null_mut() };
+    let mut info = DlInfo {
+        file_name: std::ptr::null(),
+        base: std::ptr::null_mut(),
+        symbol_name: std::ptr::null(),
+        symbol_address: std::ptr::null_mut(),
+    };
     unsafe {
         if dladdr(address as *const c_void, &mut info) != 0 && !info.file_name.is_null() {
             return CStr::from_ptr(info.file_name).to_string_lossy().into_owned();
@@ -127,7 +131,10 @@ pub(crate) unsafe extern "system" fn create_instance(
     if result == vk::Result::SUCCESS {
         lock().instances.insert(
             dispatch_key((*instance).as_raw()),
-            InstanceData { instance: *instance, get_instance_proc_addr: next_get_instance_proc_addr },
+            InstanceData {
+                instance: *instance,
+                get_instance_proc_addr: next_get_instance_proc_addr,
+            },
         );
     }
     result
@@ -149,7 +156,10 @@ pub(crate) unsafe extern "system" fn create_device(
     let gdpa = (*(*link_info).link).get_device_proc_addr;
     (*link_info).link = (*(*link_info).link).next;
 
-    let instance = lock().instances.get(&dispatch_key(physical_device.as_raw())).map(|data| data.instance);
+    let instance = lock()
+        .instances
+        .get(&dispatch_key(physical_device.as_raw()))
+        .map(|data| data.instance);
     let Some(instance) = instance else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
@@ -178,11 +188,24 @@ pub(crate) unsafe extern "system" fn create_device(
         draw_indexed: fetch(gdpa, handle, &[c"vkCmdDrawIndexed"]),
         draw_indirect: fetch(gdpa, handle, &[c"vkCmdDrawIndirect"]),
         draw_indexed_indirect: fetch(gdpa, handle, &[c"vkCmdDrawIndexedIndirect"]),
-        draw_indirect_count: fetch(gdpa, handle, &[
-            c"vkCmdDrawIndirectCount", c"vkCmdDrawIndirectCountKHR", c"vkCmdDrawIndirectCountAMD"]),
-        draw_indexed_indirect_count: fetch(gdpa, handle, &[
-            c"vkCmdDrawIndexedIndirectCount", c"vkCmdDrawIndexedIndirectCountKHR",
-            c"vkCmdDrawIndexedIndirectCountAMD"]),
+        draw_indirect_count: fetch(
+            gdpa,
+            handle,
+            &[
+                c"vkCmdDrawIndirectCount",
+                c"vkCmdDrawIndirectCountKHR",
+                c"vkCmdDrawIndirectCountAMD",
+            ],
+        ),
+        draw_indexed_indirect_count: fetch(
+            gdpa,
+            handle,
+            &[
+                c"vkCmdDrawIndexedIndirectCount",
+                c"vkCmdDrawIndexedIndirectCountKHR",
+                c"vkCmdDrawIndexedIndirectCountAMD",
+            ],
+        ),
         dispatch: fetch(gdpa, handle, &[c"vkCmdDispatch"]),
         dispatch_indirect: fetch(gdpa, handle, &[c"vkCmdDispatchIndirect"]),
         create_render_pass: fetch(gdpa, handle, &[c"vkCreateRenderPass"]),
@@ -274,7 +297,10 @@ pub(crate) fn intercepted(name: &CStr) -> vk::PFN_vkVoidFunction {
     Some(unsafe { erase(address) })
 }
 
-pub(crate) unsafe extern "system" fn get_device_proc_addr(device: vk::Device, name: *const c_char) -> vk::PFN_vkVoidFunction {
+pub(crate) unsafe extern "system" fn get_device_proc_addr(
+    device: vk::Device,
+    name: *const c_char,
+) -> vk::PFN_vkVoidFunction {
     let name = CStr::from_ptr(name);
     if name == c"vkGetDeviceProcAddr" {
         return Some(erase(get_device_proc_addr as *const () as usize));
@@ -284,7 +310,10 @@ pub(crate) unsafe extern "system" fn get_device_proc_addr(device: vk::Device, na
     Some(intercepted(name).unwrap_or(original))
 }
 
-pub(crate) unsafe extern "system" fn get_instance_proc_addr(instance: vk::Instance, name: *const c_char) -> vk::PFN_vkVoidFunction {
+pub(crate) unsafe extern "system" fn get_instance_proc_addr(
+    instance: vk::Instance,
+    name: *const c_char,
+) -> vk::PFN_vkVoidFunction {
     let name = CStr::from_ptr(name);
     match name.to_bytes() {
         b"vkCreateInstance" => return Some(erase(create_instance as *const () as usize)),
@@ -296,7 +325,10 @@ pub(crate) unsafe extern "system" fn get_instance_proc_addr(instance: vk::Instan
     if instance == vk::Instance::null() {
         return None;
     }
-    let next = lock().instances.get(&dispatch_key(instance.as_raw())).map(|data| data.get_instance_proc_addr)?;
+    let next = lock()
+        .instances
+        .get(&dispatch_key(instance.as_raw()))
+        .map(|data| data.get_instance_proc_addr)?;
     let original = next(instance, name.as_ptr())?;
     Some(intercepted(name).unwrap_or(original))
 }

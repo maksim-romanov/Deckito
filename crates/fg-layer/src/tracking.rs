@@ -46,8 +46,15 @@ pub(crate) unsafe extern "system" fn create_image(
             if record.extent.width >= MIN_LOGGED_IMAGE_WIDTH && record.extent.height >= MIN_LOGGED_IMAGE_WIDTH / 2 {
                 let line = format!(
                     "img#{} {:?} {}x{}x{} mips={} layers={} samples={:?} usage={:?}\n",
-                    record.serial, record.format, record.extent.width, record.extent.height,
-                    record.extent.depth, record.mip_levels, record.array_layers, record.samples, record.usage,
+                    record.serial,
+                    record.format,
+                    record.extent.width,
+                    record.extent.height,
+                    record.extent.depth,
+                    record.mip_levels,
+                    record.array_layers,
+                    record.samples,
+                    record.usage,
                 );
                 state.append("images.log", &line);
             }
@@ -69,7 +76,10 @@ pub(crate) unsafe extern "system" fn destroy_image(
         let mut state = lock();
         state.images.remove(&image.as_raw());
         let raw = image.as_raw();
-        if state.roles.is_some_and(|roles| roles.velocity == raw || roles.depth == raw || roles.hudless == raw) {
+        if state
+            .roles
+            .is_some_and(|roles| roles.velocity == raw || roles.depth == raw || roles.hudless == raw)
+        {
             state.roles = None;
         }
     });
@@ -89,7 +99,13 @@ pub(crate) unsafe extern "system" fn create_image_view(
     if result == vk::Result::SUCCESS {
         guard::observe(|| {
             let info = &*info;
-            lock().views.insert((*view).as_raw(), ViewInfo { image: info.image.as_raw(), format: info.format });
+            lock().views.insert(
+                (*view).as_raw(),
+                ViewInfo {
+                    image: info.image.as_raw(),
+                    format: info.format,
+                },
+            );
         });
     }
     result
@@ -180,7 +196,11 @@ pub(crate) fn note_layout(state: &mut State, image: u64, layout: vk::ImageLayout
     if layout == vk::ImageLayout::UNDEFINED || layout == vk::ImageLayout::PREINITIALIZED {
         return;
     }
-    if state.images.get(&image).is_some_and(|info| info.extent.width >= 640 && info.extent.height >= 400) {
+    if state
+        .images
+        .get(&image)
+        .is_some_and(|info| info.extent.width >= 640 && info.extent.height >= 400)
+    {
         state.layouts.insert(image, layout);
     }
 }
@@ -208,8 +228,18 @@ pub(crate) unsafe extern "system" fn cmd_pipeline_barrier(
             }
         });
     }
-    next(command_buffer, source_stage, destination_stage, dependency, memory_count, memory_barriers,
-        buffer_count, buffer_barriers, image_count, image_barriers)
+    next(
+        command_buffer,
+        source_stage,
+        destination_stage,
+        dependency,
+        memory_count,
+        memory_barriers,
+        buffer_count,
+        buffer_barriers,
+        image_count,
+        image_barriers,
+    )
 }
 
 pub(crate) unsafe extern "system" fn cmd_pipeline_barrier2(
@@ -224,8 +254,9 @@ pub(crate) unsafe extern "system" fn cmd_pipeline_barrier2(
         guard::observe(|| {
             let mut state = lock();
             for barrier in std::slice::from_raw_parts(
-                dependency.p_image_memory_barriers, dependency.image_memory_barrier_count as usize)
-            {
+                dependency.p_image_memory_barriers,
+                dependency.image_memory_barrier_count as usize,
+            ) {
                 note_layout(&mut state, barrier.image.as_raw(), barrier.new_layout);
             }
         });
@@ -233,7 +264,12 @@ pub(crate) unsafe extern "system" fn cmd_pipeline_barrier2(
     next(command_buffer, info)
 }
 
-pub(crate) unsafe extern "system" fn get_device_queue(device: vk::Device, family: u32, index: u32, queue: *mut vk::Queue) {
+pub(crate) unsafe extern "system" fn get_device_queue(
+    device: vk::Device,
+    family: u32,
+    index: u32,
+    queue: *mut vk::Queue,
+) {
     let Some(next) = device_fns(device.as_raw()).get_device_queue else {
         return;
     };
@@ -254,12 +290,18 @@ pub(crate) unsafe extern "system" fn get_device_queue2(
     next(device, info, queue);
     if !(*queue).is_null() {
         guard::observe(|| {
-            lock().queue_families.insert((*queue).as_raw(), (*info).queue_family_index);
+            lock()
+                .queue_families
+                .insert((*queue).as_raw(), (*info).queue_family_index);
         });
     }
 }
 
-pub(crate) unsafe fn begin_pass(command_buffer: vk::CommandBuffer, info: *const vk::RenderPassBeginInfo<'_>, kind: &'static str) {
+pub(crate) unsafe fn begin_pass(
+    command_buffer: vk::CommandBuffer,
+    info: *const vk::RenderPassBeginInfo<'_>,
+    kind: &'static str,
+) {
     let mut state = lock();
     let info = &*info;
     let mut views: Vec<u64> = Vec::new();
@@ -275,7 +317,11 @@ pub(crate) unsafe fn begin_pass(command_buffer: vk::CommandBuffer, info: *const 
         node = (*node).p_next;
     }
     if views.is_empty() {
-        views = state.framebuffers.get(&info.framebuffer.as_raw()).cloned().unwrap_or_default();
+        views = state
+            .framebuffers
+            .get(&info.framebuffer.as_raw())
+            .cloned()
+            .unwrap_or_default();
     }
     if let Some(finals) = state.render_pass_final_layouts.get(&info.render_pass.as_raw()).cloned() {
         for (view, layout) in views.iter().zip(finals) {
@@ -290,7 +336,10 @@ pub(crate) unsafe fn begin_pass(command_buffer: vk::CommandBuffer, info: *const 
     let attachments = views
         .iter()
         .enumerate()
-        .map(|(index, view)| Attachment { role: state.role_for(index, *view), view: *view })
+        .map(|(index, view)| Attachment {
+            role: state.role_for(index, *view),
+            view: *view,
+        })
         .collect();
     state.open_pass(command_buffer.as_raw(), kind, info.render_area.extent, attachments);
 }
@@ -319,7 +368,10 @@ pub(crate) unsafe extern "system" fn cmd_begin_render_pass2(
     next(command_buffer, info, subpass)
 }
 
-pub(crate) unsafe extern "system" fn cmd_begin_rendering(command_buffer: vk::CommandBuffer, info: *const vk::RenderingInfo<'_>) {
+pub(crate) unsafe extern "system" fn cmd_begin_rendering(
+    command_buffer: vk::CommandBuffer,
+    info: *const vk::RenderingInfo<'_>,
+) {
     let Some(next) = device_fns(command_buffer.as_raw()).begin_rendering else {
         return;
     };
@@ -330,18 +382,33 @@ pub(crate) unsafe extern "system" fn cmd_begin_rendering(command_buffer: vk::Com
                 let info = &*info;
                 let mut attachments = Vec::new();
                 if !info.p_color_attachments.is_null() {
-                    let colors = std::slice::from_raw_parts(info.p_color_attachments, info.color_attachment_count as usize);
+                    let colors =
+                        std::slice::from_raw_parts(info.p_color_attachments, info.color_attachment_count as usize);
                     for (index, color) in colors.iter().enumerate() {
-                        attachments.push(Attachment { role: format!("C{index}"), view: color.image_view.as_raw() });
+                        attachments.push(Attachment {
+                            role: format!("C{index}"),
+                            view: color.image_view.as_raw(),
+                        });
                     }
                 }
                 if !info.p_depth_attachment.is_null() {
-                    attachments.push(Attachment { role: "D".into(), view: (*info.p_depth_attachment).image_view.as_raw() });
+                    attachments.push(Attachment {
+                        role: "D".into(),
+                        view: (*info.p_depth_attachment).image_view.as_raw(),
+                    });
                 }
                 if !info.p_stencil_attachment.is_null() {
-                    attachments.push(Attachment { role: "S".into(), view: (*info.p_stencil_attachment).image_view.as_raw() });
+                    attachments.push(Attachment {
+                        role: "S".into(),
+                        view: (*info.p_stencil_attachment).image_view.as_raw(),
+                    });
                 }
-                state.open_pass(command_buffer.as_raw(), "rendering", info.render_area.extent, attachments);
+                state.open_pass(
+                    command_buffer.as_raw(),
+                    "rendering",
+                    info.render_area.extent,
+                    attachments,
+                );
             }
         });
     }

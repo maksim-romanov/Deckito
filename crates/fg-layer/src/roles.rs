@@ -30,7 +30,11 @@ fn is_depth_format(format: vk::Format) -> bool {
 fn most_used(passes: &[Vec<Attachment>], width: u32, height: u32, accept: impl Fn(vk::Format) -> bool) -> Option<u64> {
     let mut counts: HashMap<u64, usize> = HashMap::new();
     for attachment in passes.iter().flatten() {
-        if attachment.width == width && attachment.height == height && !attachment.swapchain && accept(attachment.format) {
+        if attachment.width == width
+            && attachment.height == height
+            && !attachment.swapchain
+            && accept(attachment.format)
+        {
             *counts.entry(attachment.image).or_default() += 1;
         }
     }
@@ -46,7 +50,9 @@ fn most_used(passes: &[Vec<Attachment>], width: u32, height: u32, accept: impl F
 pub fn identify(passes: &[Vec<Attachment>], width: u32, height: u32) -> Option<Roles> {
     let velocity = most_used(passes, width, height, |format| format == vk::Format::R16G16_SFLOAT)?;
     let depth = most_used(passes, width, height, is_depth_format)?;
-    let first_swapchain_pass = passes.iter().position(|pass| pass.iter().any(|attachment| attachment.swapchain))?;
+    let first_swapchain_pass = passes
+        .iter()
+        .position(|pass| pass.iter().any(|attachment| attachment.swapchain))?;
     let hudless = passes[..first_swapchain_pass].iter().rev().find_map(|pass| {
         pass.iter()
             .find(|attachment| {
@@ -56,7 +62,11 @@ pub fn identify(passes: &[Vec<Attachment>], width: u32, height: u32) -> Option<R
             })
             .map(|attachment| attachment.image)
     })?;
-    Some(Roles { velocity, depth, hudless })
+    Some(Roles {
+        velocity,
+        depth,
+        hudless,
+    })
 }
 
 #[cfg(test)]
@@ -64,11 +74,23 @@ mod tests {
     use super::*;
 
     fn target(image: u64, format: vk::Format) -> Attachment {
-        Attachment { image, format, width: 1280, height: 800, swapchain: false }
+        Attachment {
+            image,
+            format,
+            width: 1280,
+            height: 800,
+            swapchain: false,
+        }
     }
 
     fn swapchain_target() -> Attachment {
-        Attachment { image: 900, format: vk::Format::B8G8R8A8_UNORM, width: 1280, height: 800, swapchain: true }
+        Attachment {
+            image: 900,
+            format: vk::Format::B8G8R8A8_UNORM,
+            width: 1280,
+            height: 800,
+            swapchain: true,
+        }
     }
 
     fn frame() -> Vec<Vec<Attachment>> {
@@ -90,7 +112,14 @@ mod tests {
     #[test]
     fn finds_all_three_roles() {
         let roles = identify(&frame(), 1280, 800).unwrap();
-        assert_eq!(roles, Roles { velocity: 11393, depth: 71, hudless: 11523 });
+        assert_eq!(
+            roles,
+            Roles {
+                velocity: 11393,
+                depth: 71,
+                hudless: 11523
+            }
+        );
     }
 
     #[test]
@@ -102,7 +131,11 @@ mod tests {
     fn needs_velocity() {
         let passes: Vec<_> = frame()
             .into_iter()
-            .map(|pass| pass.into_iter().filter(|a| a.format != vk::Format::R16G16_SFLOAT).collect())
+            .map(|pass| {
+                pass.into_iter()
+                    .filter(|a| a.format != vk::Format::R16G16_SFLOAT)
+                    .collect()
+            })
             .collect();
         assert_eq!(identify(&passes, 1280, 800), None);
     }

@@ -1,13 +1,24 @@
 import { callable } from "@decky/api";
-import { ButtonItem, DialogBody, DialogControlsSection, DialogHeader, Focusable, ModalRoot, PanelSectionRow, Router, TextField, ToggleField } from "@decky/ui";
+import {
+  ButtonItem,
+  DialogBody,
+  DialogControlsSection,
+  DialogHeader,
+  Focusable,
+  ModalRoot,
+  PanelSectionRow,
+  Router,
+  TextField,
+  ToggleField,
+} from "@decky/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   filterGames,
   getInstalledGames,
+  type InstalledGame,
   isSteamLaunchOptionApiAvailable,
   watchLaunchOptions,
   writeLaunchOptions,
-  type InstalledGame,
 } from "./steamLaunchOptions";
 
 interface Analysis {
@@ -16,7 +27,9 @@ interface Analysis {
 }
 
 const analyzeLaunchOption = callable<[options: string], Analysis>("analyze_launch_option");
-const changeLaunchOption = callable<[options: string, enabled: boolean], string | null>("change_launch_option");
+const changeLaunchOption = callable<[options: string, enabled: boolean], string | null>(
+  "change_launch_option",
+);
 
 const READ_TIMEOUT_MS = 4000;
 const WRITE_CONFIRM_TIMEOUT_MS = 4000;
@@ -24,7 +37,12 @@ const MUTED_COLOR = "#b9cbd0";
 const ATTENTION_COLOR = "#c89558";
 const ERROR_COLOR = "#d96d79";
 
-const noteStyle = { marginTop: "4px", fontSize: "12px", lineHeight: 1.35, overflowWrap: "anywhere" as const };
+const noteStyle = {
+  marginTop: "4px",
+  fontSize: "12px",
+  lineHeight: 1.35,
+  overflowWrap: "anywhere" as const,
+};
 const optionsStyle = {
   display: "inline-block",
   maxWidth: "100%",
@@ -37,12 +55,12 @@ const optionsStyle = {
   overflowWrap: "anywhere" as const,
 };
 
-const runningAppId = function (): number | null {
+const runningAppId = (): number | null => {
   const appId = Number(Router.MainRunningApp?.appid);
   return Number.isInteger(appId) && appId > 0 ? appId : null;
 };
 
-const GameRow = function ({ game, running }: { game: InstalledGame; running: boolean }) {
+const GameRow = ({ game, running }: { game: InstalledGame; running: boolean }) => {
   const [options, setOptions] = useState<string | null>(null);
   const [analysis, setAnalysis] = useState<Analysis | null>(null);
   const [unreadable, setUnreadable] = useState(false);
@@ -81,13 +99,13 @@ const GameRow = function ({ game, running }: { game: InstalledGame; running: boo
       .then((result) => {
         if (alive) setAnalysis(result);
       })
-      .catch((error) => console.error("deck-framegen: could not analyse launch options", error));
+      .catch((error) => console.error("Deckito: could not analyse launch options", error));
     return () => {
       alive = false;
     };
   }, [options]);
 
-  const toggle = async function (enabled: boolean) {
+  const toggle = async (enabled: boolean) => {
     if (options === null || pending) return;
     let next: string | null;
     try {
@@ -121,7 +139,11 @@ const GameRow = function ({ game, running }: { game: InstalledGame; running: boo
 
   const description = (
     <div>
-      {running && <div style={{ ...noteStyle, color: MUTED_COLOR }}>Running now: restart the game to apply changes</div>}
+      {running && (
+        <div style={{ ...noteStyle, color: MUTED_COLOR }}>
+          Running now: restart the game to apply changes
+        </div>
+      )}
       {unreadable ? (
         <div style={{ ...noteStyle, color: ERROR_COLOR }}>Launch options could not be read</div>
       ) : options === null ? null : options ? (
@@ -143,20 +165,25 @@ const GameRow = function ({ game, running }: { game: InstalledGame; running: boo
       label={game.isShortcut ? `${game.name} (non-Steam)` : game.name}
       description={description}
       checked={analysis?.enabled ?? false}
-      disabled={unreadable || analysis === null || pending || (!analysis.editable && !analysis.enabled)}
+      disabled={
+        unreadable || analysis === null || pending || (!analysis.editable && !analysis.enabled)
+      }
       onChange={toggle}
     />
   );
 };
 
-export const LaunchOptionModal = function ({ closeModal }: { closeModal?: () => void }) {
+export const LaunchOptionModal = ({ closeModal }: { closeModal?: () => void }) => {
   const runningId = useMemo(runningAppId, []);
   const games = useMemo(() => {
     if (!isSteamLaunchOptionApiAvailable()) return [];
     const installed = getInstalledGames();
     return runningId === null
       ? installed
-      : [...installed.filter((game) => game.appId === runningId), ...installed.filter((game) => game.appId !== runningId)];
+      : [
+          ...installed.filter((game) => game.appId === runningId),
+          ...installed.filter((game) => game.appId !== runningId),
+        ];
   }, [runningId]);
   const [query, setQuery] = useState("");
   const shown = useMemo(() => filterGames(games, query), [games, query]);
@@ -166,9 +193,23 @@ export const LaunchOptionModal = function ({ closeModal }: { closeModal?: () => 
       <DialogHeader>Add launch option</DialogHeader>
       <DialogBody>
         <Focusable flow-children="column">
-          <div style={{ color: MUTED_COLOR, fontSize: "12px", lineHeight: 1.4, marginBottom: "12px" }}>
-            Turn a game on to add the deck-framegen argument to its Steam launch options. Turning it off removes only that
-            argument and keeps the game's other options. Changes apply the next time the game starts.
+          <div
+            style={{ color: MUTED_COLOR, fontSize: "12px", lineHeight: 1.4, marginBottom: "12px" }}
+          >
+            Turn a game on to add the Deckito argument to its Steam launch options. Turning it off
+            removes only that argument and keeps the game's other options. Changes apply the next
+            time the game starts.
+          </div>
+          <div
+            style={{
+              color: ATTENTION_COLOR,
+              fontSize: "12px",
+              lineHeight: 1.4,
+              marginBottom: "12px",
+            }}
+          >
+            Do not enable the layer for games with anti-cheat or online modes. It is loaded into the
+            game process and the publisher may treat it as cheating.
           </div>
           {games.length > 0 && (
             <TextField

@@ -13,7 +13,10 @@ fn main() {
         .output()
         .ok()
         .is_some_and(|output| !output.stdout.is_empty());
-    println!("cargo:rustc-env=DECKFG_BUILD={revision}{}", if dirty { "-dirty" } else { "" });
+    println!(
+        "cargo:rustc-env=DECKFG_BUILD={revision}{}",
+        if dirty { "-dirty" } else { "" }
+    );
     println!("cargo:rerun-if-changed=../../.git/HEAD");
     println!("cargo:rerun-if-changed=../../.git/index");
 }

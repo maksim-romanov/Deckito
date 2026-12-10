@@ -20,12 +20,18 @@ const int REACH = 2;
 const int TILE = 8 + 2 * REACH;
 shared float tileDepth[TILE * TILE];
 
+// Inverse of the 12-bit log2 depth in the scatter key; 0 stands for depth 0 (sky).
+float decodeDepth(uint key) {
+    const uint bits = key >> 20;
+    return bits == 0u ? 0.0 : exp2(float(bits) * (24.0 / 4095.0) - 24.0);
+}
+
 float globalDepth(ivec2 pixel) {
     if (any(lessThan(pixel, ivec2(0))) || any(greaterThanEqual(pixel, params.size))) {
         return -1.0;
     }
     const uint key = keys[pixel.y * params.size.x + pixel.x];
-    return key == 0u ? -1.0 : uintBitsToFloat((key >> 20) << 19);
+    return key == 0u ? -1.0 : decodeDepth(key);
 }
 
 float depthAt(ivec2 pixel) {
@@ -48,7 +54,7 @@ void main() {
         imageStore(uResolved, pixel, uvec4(0u));
         return;
     }
-    const float depth = uintBitsToFloat((key >> 20) << 19);
+    const float depth = decodeDepth(key);
     bool valid = true;
     const ivec2 directions[4] = ivec2[4](ivec2(1, 0), ivec2(0, 1), ivec2(1, 1), ivec2(-1, 1));
     for (int reach = 1; reach <= 2; ++reach) {

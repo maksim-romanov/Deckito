@@ -1,82 +1,101 @@
-# deck-framegen
+# Deckito
 
-Experimental frame generation for the Steam Deck OLED, built as a Vulkan layer. It inserts one generated frame between two real frames (30 to 60, 45 to 90), using the motion vectors and depth the game itself renders, so silhouettes stay cleaner than with screen-space generators.
+Frame generation for the Steam Deck OLED, built as a Vulkan layer for **Red Dead Redemption 2 at native 1280x800 and 90 Hz**.
 
-**Status: alpha. Red Dead Redemption 2 only, single-player only.**
+The goal is simple: play at the screen's native resolution and refresh rate without blur. Upscalers and screen-space generators (MAKO and others) smeared the picture too much to play. Deckito does not touch the resolution. It fills the gaps between real frames using the velocity and depth buffers the game already renders, so edges stay sharper than with generators that only see the picture.
 
-> **Read this first**
-> - Tested on one Deck OLED, SteamOS 3.9.5 to 3.9.8, RDR2 on the native Vulkan path (Proton), 1280x800. Other games, other resolutions and other hardware are not supported and untested.
-> - The layer is loaded into the game process, the same way ReShade or MangoHud are. **Do not use it in online modes (RDR2 Online, GTA Online).** Rockstar may treat modified clients as cheating; there is no guarantee and no responsibility is taken for bans.
-> - It can crash or hang the game, and a SteamOS update can break it. It is off unless you enable it for a game, and `./uninstall.sh` removes everything.
-> - Not affiliated with Valve or Rockstar Games. Game and platform names belong to their owners.
+30 real fps become 90 shown (×3), or 45 become 90 (×2). Alpha, single-player only.
 
-## What you get (measured on one Deck, RDR2 city)
+> **Before you try it**
+> - Tested on one Deck OLED, SteamOS 3.9, RDR2 on the native Vulkan path, 1280x800. Nothing else is supported.
+> - The layer is loaded into the game process. **Do not enable it for games with anti-cheat or online modes (including RDR2 Online).** The publisher may treat it as cheating.
+> - It can crash or freeze the game, and a SteamOS update can break it. It is off until you enable it per game.
+> - Not affiliated with Valve or Rockstar Games.
+
+## How it works
+
+1. The layer copies the game's velocity, depth and HUD-less colour before the HUD is drawn.
+2. Three compute passes build each generated frame: scatter (move every pixel along its velocity), resolve (pick the nearest surface), interpolate (fill holes, sample both real frames, restore the HUD).
+3. A presenter thread shows the generated and real frames at even intervals on the 90 Hz display.
+
+Details: `docs/ARCHITECTURE.md`.
+
+## Numbers
+
+Measured in the RDR2 city, 90 Hz, ×3.
 
 | | |
 |---|---|
-| Generation cost | about 1.7 ms GPU per generated frame |
-| Real frames / shown frames | about 32 / about 64 per second |
-| Generated frames that reached the display | 99.8% |
-| Shown interval p50 / p95 / p99 | 14.4 / 18.8 / 23.6 ms (display 90 Hz) |
-
-Latency is about one real frame higher than without it. It is not a replacement for a native 60 fps.
+| Generation cost | ~3.7 ms GPU for two frames |
+| Shown interval | p50 11.1 ms, p95 12–14 ms |
+| Frames lost | 1–2% |
+| Added latency | about one real frame |
 
 ## Install
 
-Needs SteamOS 3.x on a Steam Deck, `sudo` set up (`passwd`) only for the optional Decky plugin.
-
 ```sh
-tar xzf deck-framegen-<version>.tar.gz && cd deck-framegen-<version>
-./install.sh --with-plugin     # or ./install.sh for the layer only
+tar xzf deckito-<version>.tar.gz && cd deckito-<version>
+./install.sh --with-plugin      # or ./install.sh for the layer only
 ```
 
-Enable it for RDR2 with the "Add launch option" toggle in the Frame Gen Control plugin, or set the Steam launch option by hand:
+The installer checks the files against `SHA256SUMS` before using sudo and refuses to run while a game with a profile is open.
+
+Set the game's Steam launch option (the plugin has a toggle for it):
 
 ```
 DISABLE_GAMESCOPE_WSI=1 DECKFG_ENABLE=1 %command%
 ```
 
-(`DISABLE_GAMESCOPE_WSI=1` is required, otherwise generated frames are lost. `PROTON_NO_NTSYNC=1` in front of them is a separate Proton tweak that was faster for RDR2 on the test Deck; it is optional.) Start the game after changing it. With `overlay = true` in the profile the real and shown fps are drawn on screen; generated frames carry a small red marker while `generated_marker = true`.
+`DISABLE_GAMESCOPE_WSI=1` is required, otherwise generated frames are lost. Keep the Steam frame limit at 90.
 
-Per-game settings live in `~/.config/deck-framegen/profiles/<executable>.toml` (hot-reloaded). See `deploy/rdr2.toml`.
+## Settings
 
-## Uninstall
+Per game, in `~/.config/deck-framegen/profiles/<executable>.toml`, reloaded while the game runs. A working example is `deploy/rdr2.toml`.
+
+| Key | Meaning |
+|---|---|
+| `mode` | `present` shows generated frames, `off` leaves the game untouched |
+| `generated_frames` | 1 for ×2, 2 for ×3 (manual mode) |
+| `auto` | `true` reaches `target_fps` with as little generation as possible: none when the game already delivers it, otherwise 2x or 3x |
+| `target_fps` | 30 to 90, default 90; 90, 45 and 30 divide a 90 Hz screen evenly |
+| `exact_fill` | with `auto`: add exactly the missing frames instead of stepping between 2x and 3x (experimental) |
+| `min_present_gap_micros` | least time between two presents (default 11100, the 90 Hz period) |
+| `real_fps_limit` | cap on real frames per second (30 for ×3 at 90 Hz) |
+| `hold_circle = x, y, radius` | show the real frame inside a circle, e.g. the minimap (up to 4) |
+| `vignette` | show the nearer real frame in the screen corners (0 = off) |
+| `overlay` | draw real and shown fps |
+| `generated_marker` | draw a red circle on generated frames (default true) |
+| `force_fifo` | force the FIFO present mode (default true) |
+| `acquire_wait_micros` | how long to wait for a spare swapchain image (default 12000) |
+
+The plugin has an Auto switch with a target FPS slider and a manual Off, 2x, 3x slider; a setting that needs more images than the game started with applies after a restart. `real_fps_limit` wins over the Steam limit; without it the limit is read from gamescope with `xprop`. `deploy/rdr2.toml` turns the overlay and the marker on.
+
+## Uninstall and logs
 
 ```sh
-./uninstall.sh            # layer, manifest, plugin
-./uninstall.sh --purge    # also profiles and logs
+./uninstall.sh [--purge]
+./collect-logs.sh        # writes ~/deckito-report.tar.gz (home path and user name redacted), check it before sharing
 ```
 
-Then remove `DISABLE_GAMESCOPE_WSI=1 DECKFG_ENABLE=1` from the game's launch options. `DECKFG_DISABLE=1` switches the layer off for one run.
-
-## Something wrong?
-
-`./collect-logs.sh` writes `~/deck-framegen-report.tar.gz` (latest game log, profile, SteamOS, Mesa and gamescope versions). Check it for anything private before attaching it to an issue. Logs are in `~/.local/state/deck-framegen/logs/<pid>/layer.log` (only `*.log` files are collected); a line starting with `profile error` means the profile was rejected and generation is off.
+`DECKFG_DISABLE=1` switches the layer off for one run. Logs are in `~/.local/state/deck-framegen/logs/<pid>/layer.log`.
 
 ## Known limits
 
-- Finds the game's velocity, depth and HUD-less colour buffers with a heuristic tuned on RDR2's render graph.
-- Frame size must be below 2^20 pixels (1280x800 fits, 1080p does not).
-- Fixed 2x; a 3x mode is planned.
-- Needs gamescope's own WSI layer disabled, so VRR and HDR through gamescope are not available to the game.
-- Quality: thin objects at large motion and camera turns still show artifacts.
+- Finds the game's buffers with a heuristic tuned on RDR2.
+- Frame size must stay under 2^20 pixels (1280x800 fits, 1080p does not).
+- Needs gamescope's own WSI layer off, so VRR and HDR through gamescope are unavailable.
+- Thin objects in fast motion and hard camera turns still show halos.
+- RDR2 itself is CPU-bound in forests and cities: when real fps drops, shown fps drops with it. Play on the charger.
 
 ## Development
 
-| Path | Purpose |
-|---|---|
-| `crates/fg-gpu` | Vulkan compute passes (scatter, resolve, interpolate) and the GLSL shaders with checked-in SPIR-V (`shaders/build.sh` regenerates). |
-| `crates/fg-layer` | The implicit Vulkan layer: hooks, role detection, pacing, presenter. |
-| `crates/fg-bench` | Offline runner for recorded frames: GPU time per pass, output dump. |
-| `reference/` | Python reference and the quality harness. |
-| `decky-plugin/` | Decky Loader plugin (Python backend, React frontend). |
-| `deploy/`, `scripts/` | Layer manifest, install, uninstall, log collection, release build. |
-| `docs/` | Architecture, decisions, measurements. Russian development notes. |
-
 ```sh
 cargo test --workspace
-scripts/build-release.sh      # needs cargo-zigbuild, zig, pnpm, zip
-cd decky-plugin && pnpm install && pnpm build && python -m pytest tests
+scripts/lint.sh               # rustfmt, clippy, ruff, Biome; --fix rewrites the files
+quality/gate.sh                # the generator's output must match the golden hash
+scripts/build-release.sh       # needs cargo-zigbuild, zig, pnpm, zip
 ```
 
-License: MIT. Third-party components: see `THIRD_PARTY.md`.
+`crates/fg-gpu` compute shaders (rebuild SPIR-V with `glslangValidator -V`), `crates/fg-layer` the Vulkan layer, `crates/fg-bench` offline runner, `quality/` benchmarks, `decky-plugin/` the Decky plugin, `docs/` notes.
+
+MIT. Third-party components: `THIRD_PARTY.md`.

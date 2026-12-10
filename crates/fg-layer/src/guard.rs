@@ -44,8 +44,9 @@ pub(crate) fn install_panic_hook() {
     INSTALLED.call_once(|| {
         let previous = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
-            let from_layer = info.location().is_some_and(|location| location.file().contains("fg-layer")
-                || location.file().contains("fg-gpu"));
+            let from_layer = info
+                .location()
+                .is_some_and(|location| location.file().contains("fg-layer") || location.file().contains("fg-gpu"));
             if !from_layer {
                 previous(info);
                 return;
@@ -53,7 +54,11 @@ pub(crate) fn install_panic_hook() {
             DISABLED.store(true, Ordering::Relaxed);
             let Some(base) = crate::state::log_base() else { return };
             crate::state::create_private_directory(&base);
-            if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(format!("{base}/panic.log")) {
+            if let Ok(mut file) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(format!("{base}/panic.log"))
+            {
                 use std::io::Write;
                 let _ = writeln!(file, "pid {} layer disabled after panic: {info}", std::process::id());
             }
@@ -70,7 +75,14 @@ mod tests {
     fn a_panic_disables_and_uses_the_fallback_once() {
         let flag = AtomicBool::new(false);
         let fallback_calls = Cell::new(0);
-        let value = guarded_with(&flag, || { fallback_calls.set(fallback_calls.get() + 1); 7 }, || -> i32 { panic!("boom") });
+        let value = guarded_with(
+            &flag,
+            || {
+                fallback_calls.set(fallback_calls.get() + 1);
+                7
+            },
+            || -> i32 { panic!("boom") },
+        );
         assert_eq!(value, 7);
         assert_eq!(fallback_calls.get(), 1);
         assert!(flag.load(Ordering::Relaxed));
@@ -80,7 +92,14 @@ mod tests {
     fn disabled_skips_the_logic() {
         let flag = AtomicBool::new(true);
         let ran = Cell::new(false);
-        let value = guarded_with(&flag, || 1, || { ran.set(true); 2 });
+        let value = guarded_with(
+            &flag,
+            || 1,
+            || {
+                ran.set(true);
+                2
+            },
+        );
         assert_eq!(value, 1);
         assert!(!ran.get());
     }

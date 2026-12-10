@@ -1,11 +1,18 @@
 #!/bin/bash
 # Builds the release folder and tarball on the development machine.
-# Needs: cargo, cargo-zigbuild with zig, the x86_64-unknown-linux-gnu target, pnpm, zip.
+# Needs: cargo, cargo-zigbuild with zig, the x86_64-unknown-linux-gnu target, pnpm, zip, GNU tar
+# (macOS: brew install gnu-tar, used as gtar).
+# Archives are reproducible: SOURCE_DATE_EPOCH, or the last commit time, sets every timestamp.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+tar_command="$(command -v gtar || command -v tar)"
+"$tar_command" --version | grep -q 'GNU tar' || { echo "GNU tar is required (brew install gnu-tar)" >&2; exit 1; }
+epoch="${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct)}"
+touch_stamp="$(TZ=UTC date -r "$epoch" +%Y%m%d%H%M.%S 2>/dev/null || TZ=UTC date -d "@$epoch" +%Y%m%d%H%M.%S)"
+export TZ=UTC
 version="$(cargo metadata --no-deps --format-version 1 --locked | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]=="fg-layer"))')"
-name="deck-framegen-$version"
+name="deckito-$version"
 out="dist-release/$name"
 
 cargo test --release --locked --workspace
@@ -18,17 +25,26 @@ cp target/x86_64-unknown-linux-gnu/release/libfg_layer.so "$out/"
 cp deploy/VkLayer_DECKFG_framegen.json deploy/rdr2.toml "$out/"
 cp scripts/install.sh scripts/uninstall.sh scripts/collect-logs.sh "$out/"
 cp README.md LICENSE THIRD_PARTY.md "$out/"
+printf '%s\n' "$version" > "$out/VERSION"
 
 plugin_stage="$(mktemp -d)"
-plugin="$plugin_stage/deck-framegen-control"
+plugin="$plugin_stage/deckito-control"
 mkdir -p "$plugin"
 (cd decky-plugin && cp -r dist main.py plugin.json package.json LICENSE py_modules "$plugin/")
 find "$plugin" -name __pycache__ -prune -exec rm -rf {} +
 find "$plugin" -name '*.map' -delete
-(cd "$plugin_stage" && zip -qr "$OLDPWD/$out/deck-framegen-control.zip" deck-framegen-control)
+mkdir -p "$plugin/licenses"
+for package in ui api; do
+  cp -L "decky-plugin/node_modules/@decky/$package/LICENSE" "$plugin/licenses/decky-$package-LICENSE"
+done
+find "$plugin_stage" -exec touch -h -t "$touch_stamp" {} +
+(cd "$plugin_stage" && find deckito-control | LC_ALL=C sort | zip -qX -@ "$OLDPWD/$out/deckito-control.zip")
 rm -rf "$plugin_stage"
 
-tar -C dist-release -czf "dist-release/$name.tar.gz" "$name"
+sums="$(cd "$out" && find . -type f | LC_ALL=C sort | sed 's|^\./||' | xargs shasum -a 256)"
+printf '%s\n' "$sums" > "$out/SHA256SUMS"
+find "$out" -exec touch -h -t "$touch_stamp" {} +
+"$tar_command" --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$epoch" -C dist-release -cf - "$name" | gzip -n > "dist-release/$name.tar.gz"
 (cd dist-release && shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256")
 echo "built dist-release/$name.tar.gz"
 cat "dist-release/$name.tar.gz.sha256"

@@ -24,6 +24,8 @@ layout(push_constant) uniform Params {
     float occlusionLow;
     float occlusionHigh;
     float farTolerance;
+    float vignette;
+    vec4 holdCircles[4];
 } params;
 
 const int STEP_COUNT = 12;
@@ -46,8 +48,13 @@ vec4 resolvedAt(ivec2 pixel) {
     return inside(pixel) ? unpackResolved(imageLoad(uResolved, pixel).xy) : vec4(0.0);
 }
 
-bool insideScreen(vec2 position) {
-    return all(greaterThanEqual(position, vec2(-0.5))) && all(lessThan(position, vec2(params.size) - 0.5));
+// 1 inside the screen and further than BORDER_FADE pixels from its edge, 0 outside.
+const float BORDER_FADE = 4.0;
+const float SURFACE_LOW = 0.15;
+const float SURFACE_HIGH = 0.4;
+float borderWeight(vec2 position) {
+    const vec2 distance = min(position + 0.5, vec2(params.size) - 0.5 - position);
+    return clamp(min(distance.x, distance.y) / BORDER_FADE + 0.125, 0.0, 1.0);
 }
 
 // Fills a hole: a thin crack takes the flow of the nearest neighbour, a wide hole takes the
@@ -101,10 +108,24 @@ vec3 fillHole(ivec2 pixel) {
             }
         }
     }
+    // A far hit must not outvote the background right next to the hole: only rays that ended
+    // within twice the shortest reach count.
+    int shortest = 1 << 20;
+    for (int direction = 0; direction < 8; ++direction) {
+        if (hit[direction]) {
+            shortest = min(shortest, hitStep[direction]);
+        }
+    }
+    farthest = 1e30;
+    for (int direction = 0; direction < 8; ++direction) {
+        if (hit[direction] && hitStep[direction] <= 2 * shortest) {
+            farthest = min(farthest, found[direction].z);
+        }
+    }
     vec2 sum = vec2(0.0);
     float count = 0.0;
     for (int direction = 0; direction < 8; ++direction) {
-        if (hit[direction] && found[direction].z <= farthest * (1.0 + params.farTolerance)) {
+        if (hit[direction] && hitStep[direction] <= 2 * shortest && found[direction].z <= farthest * (1.0 + params.farTolerance)) {
             sum += found[direction].xy;
             count += 1.0;
         }
@@ -113,6 +134,30 @@ vec3 fillHole(ivec2 pixel) {
         return vec3(sum / count, 2.0);
     }
     return vec3(0.0, 0.0, 3.0);
+}
+
+// 1 inside a hold circle (radius in screen heights, a few pixels of soft edge): the presented
+// frame, HUD included, is shown unchanged.
+float circleWeight(vec2 position) {
+    const float aspect = float(params.size.x) / float(params.size.y);
+    float weight = 0.0;
+    for (int index = 0; index < 4; ++index) {
+        const vec4 circle = params.holdCircles[index];
+        if (circle.z > 0.0) {
+            const float distance = length((position - circle.xy) * vec2(aspect, 1.0));
+            weight = max(weight, 1.0 - smoothstep(circle.z, circle.z + 0.004, distance));
+        }
+    }
+    return weight;
+}
+
+// 0 in the middle and rising to 1 in the corners past the vignette radius: there the nearer
+// real frame is shown, since content entering from outside the screen has no source.
+float vignetteWeight(vec2 position) {
+    if (params.vignette <= 0.0) {
+        return 0.0;
+    }
+    return smoothstep(params.vignette, 1.41421356, length((position - 0.5) * 2.0));
 }
 
 void main() {
@@ -142,29 +187,47 @@ void main() {
     const float disagreement = max(max(abs(fromPrevious.r - fromCurrent.r),
                                        abs(fromPrevious.g - fromCurrent.g)),
                                    abs(fromPrevious.b - fromCurrent.b));
-    const float fallback = smoothstep(params.consistencyLow, params.consistencyHigh, disagreement);
+    // A tap that sees a different surface than the one the flow was found for (the depth at the
+    // tap differs from the resolved depth) is hidden there and must not be blended in.
+    const bool hasSurface = resolved.w > 0.5;
+    const float visiblePrevious = hasSurface ? 1.0 - smoothstep(SURFACE_LOW, SURFACE_HIGH, abs(depthPrevious - resolved.z) / max(max(depthPrevious, resolved.z), 1e-7)) : 1.0;
+    const float visibleCurrent = hasSurface ? 1.0 - smoothstep(SURFACE_LOW, SURFACE_HIGH, abs(depthCurrent - resolved.z) / max(max(depthCurrent, resolved.z), 1e-7)) : 1.0;
+    const float fallback = smoothstep(params.consistencyLow, params.consistencyHigh, disagreement) * min(visiblePrevious, visibleCurrent);
     const float mismatch = abs(depthCurrent - depthPrevious) / max(max(depthCurrent, depthPrevious), 1e-7);
     const float occluded = smoothstep(params.occlusionLow, params.occlusionHigh, mismatch);
-    const vec3 warped = mix(mix(fromPrevious, fromCurrent, params.t), fromCurrent, occluded);
-    vec3 generated = mix(warped, fromCurrent, fallback);
+    // Fallbacks lean on the nearer real frame so the generated frame hands over to it as t
+    // approaches 0 or 1: the current frame from t = 0.5 on (the weight is 1 there), the previous
+    // one below.
+    const vec3 fallbackColour = mix(fromPrevious, fromCurrent, clamp(2.0 * params.t, 0.0, 1.0));
+    const float weightPrevious = (1.0 - params.t) * visiblePrevious;
+    const float weightCurrent = params.t * visibleCurrent;
+    const float weightSum = weightPrevious + weightCurrent;
+    const vec3 blended = weightSum > 1e-3 ? (fromPrevious * weightPrevious + fromCurrent * weightCurrent) / weightSum
+                                          : mix(fromPrevious, fromCurrent, params.t);
+    const vec3 warped = mix(blended, fallbackColour, occluded * min(visiblePrevious, visibleCurrent));
+    vec3 generated = mix(warped, fallbackColour, fallback);
     if (kind == 2.0) {
-        generated = fromPrevious;
+        // The hole shows background that the flow was taken from: use the frame whose tap is the
+        // farther surface, and only when both are equally far the nearer frame in time.
+        const float depthGap = (depthCurrent - depthPrevious) / max(max(depthCurrent, depthPrevious), 1e-7);
+        const float farPick = depthGap < 0.0 ? 1.0 : 0.0;
+        const float pick = mix(clamp(2.0 * params.t - 1.0, 0.0, 1.0), farPick, smoothstep(SURFACE_LOW, SURFACE_HIGH, abs(depthGap)));
+        generated = mix(fromPrevious, fromCurrent, pick);
     } else if (kind == 3.0) {
-        generated = fromCurrent;
+        generated = fallbackColour;
     }
 
-    const bool previousInside = insideScreen(previousPosition);
-    const bool currentInside = insideScreen(currentPosition);
-    if (previousInside && !currentInside) {
-        generated = fromPrevious;
-    } else if (currentInside && !previousInside) {
-        generated = fromCurrent;
-    }
+    // Near the screen border a tap fades out over a few pixels instead of switching at once, so
+    // the seam does not jump as t changes.
+    generated = mix(fromCurrent, generated, borderWeight(previousPosition));
+    generated = mix(fromPrevious, generated, borderWeight(currentPosition));
 
     const vec3 presented = texelFetch(uPresented, pixel, 0).rgb;
     const vec3 expected = clamp(texelFetch(uCurrent, pixel, 0).rgb, 0.0, 1.0);
     const float difference = max(max(abs(presented.r - expected.r), abs(presented.g - expected.g)),
                                  abs(presented.b - expected.b));
-    const vec3 result = difference > params.hudThreshold ? presented : generated;
-    imageStore(uOutput, pixel, vec4(result, 1.0));
+    const vec2 position = (here + 0.5) / vec2(params.size);
+    const vec3 nearerReal = params.t < 0.5 ? texelFetch(uPrevious, pixel, 0).rgb : expected;
+    const vec3 result = difference > params.hudThreshold ? presented : mix(generated, nearerReal, vignetteWeight(position));
+    imageStore(uOutput, pixel, vec4(mix(result, presented, circleWeight(position)), 1.0));
 }

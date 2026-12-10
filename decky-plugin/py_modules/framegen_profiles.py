@@ -1,12 +1,107 @@
-"""Reads and writes deck-framegen profile files and summarises the layer log. No Decky imports, so it is testable anywhere."""
+"""Reads and writes Deckito profile files and summarises the layer log.
 
+No Decky imports, so it is testable anywhere.
+"""
+
+import contextlib
 import os
 import re
+import shutil
+import tempfile
 
 LAUNCH_ARGUMENTS = ("DISABLE_GAMESCOPE_WSI=1", "DECKFG_ENABLE=1")
 ENABLE_MARKER = "DECKFG_ENABLE=1"
 
-PROFILE_KEYS = {"mode": {"off", "dry", "present"}, "real_fps_limit": None, "overlay": {"true", "false"}}
+PROFILE_KEYS = {
+    "mode": {"off", "present"},
+    "real_fps_limit": None,
+    "overlay": {"true", "false"},
+    "generated_frames": {"1", "2"},
+    "auto": {"true", "false"},
+    "exact_fill": {"true", "false"},
+    "target_fps": None,
+}
+
+FACTOR_SETTINGS = {
+    2: {"generated_frames": "1", "real_fps_limit": "45"},
+    3: {"generated_frames": "2", "real_fps_limit": "30"},
+}
+
+TARGET_RANGE = (30, 90)
+FIRST_TARGET = 45
+REAL_LIMIT_FLOOR = 30
+WHOLE_NUMBER = re.compile(r"[0-9]+")
+
+
+def _whole(values: dict[str, str], key: str) -> int | None:
+    text = values.get(key, "")
+    return int(text) if WHOLE_NUMBER.fullmatch(text) else None
+
+
+def factor_of(values: dict[str, str]) -> int:
+    """0 when generation is off, otherwise the manual multiplier: 2 or 3."""
+    if values.get("mode") != "present":
+        return 0
+    generated = _whole(values, "generated_frames")
+    return 3 if generated is not None and generated >= 2 else 2
+
+
+def auto_of(values: dict[str, str]) -> bool:
+    return values.get("mode") == "present" and values.get("auto") == "true"
+
+
+def target_of(values: dict[str, str]) -> int:
+    value = _whole(values, "target_fps")
+    value = TARGET_RANGE[1] if value is None else value
+    return min(max(value, TARGET_RANGE[0]), TARGET_RANGE[1])
+
+
+def real_limit_ceiling(factor: int) -> int:
+    """The most real frames per second that 90 Hz can fill at this factor."""
+    return 30 if factor == 3 else 45
+
+
+def real_limit_of(values: dict[str, str]) -> int:
+    ceiling = real_limit_ceiling(factor_of(values))
+    limit = _whole(values, "real_fps_limit")
+    if limit is None or limit == 0:
+        return ceiling
+    return min(max(limit, REAL_LIMIT_FLOOR), ceiling)
+
+
+def set_factor(path: str, factor: int) -> None:
+    if factor == 0:
+        write_values(path, {"mode": "off"})
+        return
+    if factor not in FACTOR_SETTINGS:
+        raise ValueError("factor must be 0, 2 or 3")
+    write_values(path, {**FACTOR_SETTINGS[factor], "mode": "present"})
+
+
+def set_auto(path: str, enabled: bool) -> None:
+    """Turning Auto on also turns generation on; turning it off returns to the manual setting."""
+    if not enabled:
+        write_values(path, {"auto": "false"})
+        return
+    values = read_profile(path)
+    settings = {"auto": "true", "mode": "present"}
+    if _whole(values, "target_fps") is None:
+        settings["target_fps"] = str(FIRST_TARGET)
+    write_values(path, settings)
+
+
+def set_exact_fill(path: str, enabled: bool) -> None:
+    write_values(path, {"exact_fill": "true" if enabled else "false"})
+
+
+def set_target(path: str, fps: int) -> None:
+    low, high = TARGET_RANGE
+    write_values(path, {"target_fps": str(min(max(int(fps), low), high))})
+
+
+def set_real_limit(path: str, fps: int) -> None:
+    ceiling = real_limit_ceiling(factor_of(read_profile(path)))
+    write_values(path, {"real_fps_limit": str(min(max(int(fps), REAL_LIMIT_FLOOR), ceiling))})
 
 
 def diagnostics_directory(home: str) -> str:
@@ -26,8 +121,7 @@ def read_profile(path: str) -> dict[str, str]:
     return values
 
 
-def write_value(path: str, key: str, value: str) -> None:
-    """Sets one key, keeping every other line, and replaces the file atomically."""
+def _check_value(key: str, value: str) -> None:
     if key not in PROFILE_KEYS:
         raise ValueError(f"unsupported key {key}")
     allowed = PROFILE_KEYS[key]
@@ -35,21 +129,41 @@ def write_value(path: str, key: str, value: str) -> None:
         raise ValueError(f"{key} must be one of {sorted(allowed)}")
     if allowed is None and not value.isdigit():
         raise ValueError(f"{key} must be a whole number")
+
+
+def write_value(path: str, key: str, value: str) -> None:
+    write_values(path, {key: value})
+
+
+def write_values(path: str, values: dict[str, str]) -> None:
+    """Sets the keys, keeping every other line, and replaces the file once and atomically."""
+    for key, value in values.items():
+        _check_value(key, value)
     lines = []
     if os.path.isfile(path):
         with open(path, encoding="utf-8") as handle:
             lines = handle.read().splitlines()
-    replaced = False
-    for index, line in enumerate(lines):
-        if line.split("#", 1)[0].split("=", 1)[0].strip() == key and "=" in line:
-            lines[index] = f"{key} = {value}"
-            replaced = True
-    if not replaced:
-        lines.append(f"{key} = {value}")
-    temporary = path + ".tmp"
-    with open(temporary, "w", encoding="utf-8") as handle:
-        handle.write("\n".join(lines) + "\n")
-    os.replace(temporary, path)
+    for key, value in values.items():
+        replaced = False
+        for index, line in enumerate(lines):
+            if line.split("#", 1)[0].split("=", 1)[0].strip() == key and "=" in line:
+                lines[index] = f"{key} = {value}"
+                replaced = True
+        if not replaced:
+            lines.append(f"{key} = {value}")
+    descriptor, temporary = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(path)), prefix=".profile-")
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            handle.write("\n".join(lines) + "\n")
+        if os.path.isfile(path):
+            shutil.copymode(path, temporary)
+            status = os.stat(path)
+            with contextlib.suppress(PermissionError):
+                os.chown(temporary, status.st_uid, status.st_gid)
+        os.replace(temporary, path)
+    except BaseException:
+        os.unlink(temporary)
+        raise
 
 
 COMMAND_TOKEN = "%command%"
@@ -103,7 +217,7 @@ def _plain_arguments(text: str) -> bool:
 
 
 def analyze_launch_option(options: str) -> dict:
-    """enabled: the deck-framegen argument is set; editable: it can be added or removed without guessing."""
+    """enabled: the Deckito argument is set; editable: it can be added or removed without guessing."""
     words = _words(options)
     if words is None:
         return {"enabled": ENABLE_MARKER in options.split(), "editable": False}
@@ -122,7 +236,10 @@ def launch_option_enabled(options: str) -> bool:
 
 
 def set_launch_option(options: str, enabled: bool) -> str | None:
-    """Adds or removes only the deck-framegen arguments, leaving every other character as it was. None when the options are too complex to edit safely."""
+    """Adds or removes only the Deckito arguments, leaving every other character as it was.
+
+    None when the options are too complex to edit safely.
+    """
     current = options.strip()
     if not analyze_launch_option(current)["editable"]:
         return None
@@ -163,8 +280,9 @@ def _alive(pid: int) -> bool:
 
 def layer_installed(home: str) -> bool:
     data = os.environ.get("XDG_DATA_HOME") or os.path.join(home, ".local", "share")
-    return (os.path.isfile(os.path.join(data, "deck-framegen", "libfg_layer.so"))
-            and os.path.isfile(os.path.join(data, "vulkan", "implicit_layer.d", "VkLayer_DECKFG_framegen.json")))
+    return os.path.isfile(os.path.join(data, "deck-framegen", "libfg_layer.so")) and os.path.isfile(
+        os.path.join(data, "vulkan", "implicit_layer.d", "VkLayer_DECKFG_framegen.json")
+    )
 
 
 def profile_path(home: str, process_name: str) -> str:
@@ -205,16 +323,73 @@ def _last_p50(text: str, name: str) -> int | None:
     return int(found[-1]) if found else None
 
 
-def live_rates(log: str) -> dict[str, float | None]:
+def _tail(log: str, size: int = 20000) -> str:
     with open(log, "rb") as handle:
         handle.seek(0, os.SEEK_END)
-        handle.seek(max(0, handle.tell() - 20000))
-        text = handle.read().decode("utf-8", errors="replace")
+        handle.seek(max(0, handle.tell() - size))
+        return handle.read().decode("utf-8", errors="replace")
+
+
+def live_rates(log: str) -> dict[str, float | None]:
+    text = _tail(log)
     rates: dict[str, float | None] = {}
     for key, name in (("real_fps", "real interval"), ("shown_fps", "shown interval")):
         micros = _last_p50(text, name)
         rates[key] = round(1_000_000 / micros, 1) if micros else None
     return rates
+
+
+_LOG_SCAN: dict[str, tuple[int, int | None, int | None]] = {}
+
+
+def _scan_log(log: str) -> tuple[int | None, int | None]:
+    """Reads the log from where the last call stopped: (swapchain generated frames, auto level)."""
+    offset, generated, level = _LOG_SCAN.get(log, (0, None, None))
+    if os.path.getsize(log) < offset:
+        offset, generated, level = 0, None, None
+    with open(log, "rb") as handle:
+        handle.seek(offset)
+        text = handle.read().decode("utf-8", errors="replace")
+    complete = text[: text.rfind("\n") + 1]
+    for match in re.finditer(r"swapchain result=SUCCESS .*? generated_frames=(\d+)", complete):
+        generated = int(match.group(1))
+    for match in re.finditer(r"auto: \d+ -> (\d+) generated", complete):
+        level = int(match.group(1))
+    _LOG_SCAN[log] = (offset + len(complete.encode("utf-8")), generated, level)
+    return generated, level
+
+
+def started_factor(log: str) -> int | None:
+    """The multiplier the newest swapchain was created for: 0 when generation was off then."""
+    generated, _ = _scan_log(log)
+    if generated is None:
+        return None
+    return generated + 1 if generated else 0
+
+
+def auto_level(log: str) -> int | None:
+    """Generated frames per real frame the stepped auto mode last switched to."""
+    return _scan_log(log)[1]
+
+
+def live_details(log: str) -> dict[str, float | int | None]:
+    """Layer health numbers for the status card, read from the end of the layer log."""
+    text = _tail(log, 60000)
+    hook_micros = _last_p50(text, "present hook cost")
+    counters = re.findall(r"present calls (\d+) paired (\d+) degraded (\d+)", text)
+    lost = None
+    if counters:
+        _, paired, degraded = (int(value) for value in counters[-1])
+        if len(counters) > 1:
+            _, earlier_paired, earlier_degraded = (int(value) for value in counters[-2])
+            paired, degraded = paired - earlier_paired, degraded - earlier_degraded
+        lost = round(100 * degraded / paired, 1) if paired > 0 else None
+    return {
+        "hook_ms": round(hook_micros / 1000, 1) if hook_micros else None,
+        "lost_percent": lost,
+        "started_factor": started_factor(log),
+        "auto_level": auto_level(log),
+    }
 
 
 RUNTIME_FOLDERS = ("SteamLinuxRuntime", "Proton", "SteamControllerConfigs")
