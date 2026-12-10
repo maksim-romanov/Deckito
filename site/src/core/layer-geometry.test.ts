@@ -1,44 +1,86 @@
 import { describe, expect, it } from "vitest";
 import { makeScene } from "./fixtures";
 import { LAYER_DEFS } from "./layer-defs";
-import { drawOrder, layerOffset, pickLayer, pointInQuad, projectQuad, type View } from "./layer-geometry";
+import {
+  drawOrder,
+  type LayerPose,
+  layerOffset,
+  pickPose,
+  pointInQuad,
+  poseLayer,
+  type StackState,
+} from "./layer-geometry";
 
-const front: View = { yaw: 0, pitch: 0, spread: 1 };
 const count = 5;
+const ones = (value: number): number[] => Array.from({ length: count }, () => value);
 
-describe("layer geometry", () => {
+const state = (overrides: Partial<StackState> = {}): StackState => ({
+  view: { yaw: 0, pitch: 0, spread: 1 },
+  focus: 0,
+  cardYaw: 0,
+  cardPitch: 0,
+  reveal: ones(1),
+  hover: ones(0),
+  pull: ones(0),
+  ...overrides,
+});
+
+const poses = (current: StackState, aspect = 1.6): LayerPose[] =>
+  Array.from({ length: count }, (_, index) => poseLayer(index, count, current, aspect));
+
+describe("layer poses", () => {
   it("centres the stack on the origin", () => {
-    expect(layerOffset(2, count, 1)).toBe(0);
+    expect(layerOffset(2, count, 1)).toBeCloseTo(0);
     expect(layerOffset(0, count, 1)).toBeCloseTo(-layerOffset(4, count, 1));
   });
 
   it("projects a layer facing the camera as a centred rectangle", () => {
-    const { corners } = projectQuad(front, 1, 2, count);
-    const [first, , third] = corners;
-    expect(first?.[0]).toBeCloseTo(-(third?.[0] ?? 0));
-    expect(first?.[1]).toBeCloseTo(-(third?.[1] ?? 0));
+    const { corners } = poseLayer(2, count, state(), 1.6);
+    expect(corners[0][0]).toBeCloseTo(-corners[2][0]);
+    expect(corners[0][1]).toBeCloseTo(-corners[2][1]);
   });
 
-  it("tests whether a point lies inside a projected layer", () => {
-    const { corners } = projectQuad(front, 1, 2, count);
+  it("hit-tests a point against a projected layer", () => {
+    const { corners } = poseLayer(2, count, state(), 1.6);
     expect(pointInQuad([0, 0], corners)).toBe(true);
     expect(pointInQuad([0.99, 0.99], corners)).toBe(false);
   });
 
-  it("picks the layer nearest the camera where layers overlap", () => {
-    const picked = pickLayer([0, 0], front, 1, count);
-    expect(picked).toBe(count - 1);
-    expect(pickLayer([0.99, -0.99], front, 1, count)).toBe(-1);
+  it("picks the nearest layer where layers overlap", () => {
+    expect(pickPose([0, 0], poses(state()))).toBe(count - 1);
+    expect(pickPose([0.99, -0.99], poses(state()))).toBe(-1);
   });
 
-  it("draws far layers first", () => {
-    const order = drawOrder(front, 1, count);
-    expect(order[order.length - 1]).toBe(count - 1);
+  it("draws far layers first and a pulled card last", () => {
+    const order = drawOrder(poses(state()), ones(0));
     expect(order[0]).toBe(0);
+    expect(order[count - 1]).toBe(count - 1);
+    const pulled = state({ pull: [1, 0, 0, 0, 0] });
+    expect(drawOrder(poses(pulled), pulled.pull).at(-1)).toBe(0);
   });
 
-  it("collapses to one point of depth when the spread is zero", () => {
-    expect(layerOffset(0, count, 0)).toBeCloseTo(0);
+  it("moves a pulled card to the front of the camera and makes it larger", () => {
+    const resting = poseLayer(0, count, state(), 1.6);
+    const pulled = poseLayer(0, count, state({ pull: [1, 0, 0, 0, 0], focus: 1 }), 1.6);
+    expect(pulled.viewDepth).toBeGreaterThan(resting.viewDepth);
+    const width = (pose: LayerPose): number => Math.abs(pose.corners[1][0] - pose.corners[0][0]);
+    expect(width(pulled)).toBeGreaterThan(width(resting));
+  });
+
+  it("keeps a pulled card inside the picture on wide and narrow stages", () => {
+    for (const aspect of [0.8, 1.2, 2, 2.6]) {
+      const { corners } = poseLayer(0, count, state({ pull: [1, 0, 0, 0, 0], focus: 1 }), aspect);
+      for (const [x, y] of corners) {
+        expect(Math.abs(x)).toBeLessThanOrEqual(1.001);
+        expect(Math.abs(y)).toBeLessThanOrEqual(1.001);
+      }
+    }
+  });
+
+  it("flies layers in from a pile while they are revealed", () => {
+    const folded = poseLayer(4, count, state({ reveal: ones(0) }), 1.6);
+    const built = poseLayer(4, count, state(), 1.6);
+    expect(folded.viewDepth).not.toBeCloseTo(built.viewDepth);
   });
 });
 
@@ -68,5 +110,9 @@ describe("layer definitions", () => {
       "depth",
       "edges",
     ]);
+  });
+
+  it("give every layer its own hue", () => {
+    expect(new Set(LAYER_DEFS.map((layer) => layer.hue)).size).toBe(LAYER_DEFS.length);
   });
 });

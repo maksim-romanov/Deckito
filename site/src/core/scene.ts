@@ -1,4 +1,4 @@
-import type { Position, SceneData } from "./types";
+import type { Position, SceneData, SceneThumbs } from "./types";
 
 export const REAL_FPS = 30;
 export const SHOWN_PER_REAL = 3;
@@ -14,6 +14,7 @@ export class Scene {
   readonly realCount: number;
   readonly layers: Record<string, string>;
   readonly featured: number;
+  readonly thumbs: SceneThumbs;
   private readonly urls = new Map<string, string>();
 
   constructor(data: SceneData) {
@@ -23,6 +24,7 @@ export class Scene {
     this.realCount = data.real.length;
     this.layers = data.layers;
     this.featured = data.featured;
+    this.thumbs = data.thumbs;
     data.real.forEach((url, index) => {
       this.urls.set(realKey(index), url);
     });
@@ -39,6 +41,26 @@ export class Scene {
 
   get tickCount(): number {
     return this.pairCount * SHOWN_PER_REAL;
+  }
+
+  /** Frames the clip has with the original rate: the real ones. */
+  get originalCount(): number {
+    return this.realCount;
+  }
+
+  /** Frames the clip has on screen with Deckito: the real ones plus every generated one. */
+  get shownCount(): number {
+    return this.realCount + this.pairCount * (SHOWN_PER_REAL - 1);
+  }
+
+  thumbUrl(key: string): string {
+    const match = /^(r|g)(\d+)(?:\.(\d+))?$/.exec(key);
+    const url =
+      match?.[1] === "r"
+        ? this.thumbs.real[Number(match[2])]
+        : this.thumbs.generated[Number(match?.[2])]?.[Number(match?.[3])];
+    if (url === undefined) throw new Error(`no thumbnail for ${key}`);
+    return url;
   }
 
   url(key: string): string {

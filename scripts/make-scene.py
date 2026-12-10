@@ -5,7 +5,8 @@
         --name run --title "On foot" --caption "..."
 
 Writes site/src/scenes/<name>/: real frames, the two generated frames of every pair (t = 1/3 and
-2/3), the debug layers of one pair, and scene.json. Needs `cargo build --release -p fg-bench`,
+2/3), the debug layers of one pair, timeline thumbnails, and scene.json. `--thumbs-only --name N` adds
+thumbnails to a scene that already exists. Needs `cargo build --release -p fg-bench`,
 `avifenc`, numpy and Pillow.
 """
 
@@ -22,7 +23,8 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parent.parent
 WIDTH, HEIGHT = 1280, 800
 FRAME_SIZE = (960, 600)
-LAYER_SIZE = (480, 300)
+LAYER_SIZE = (960, 600)
+THUMB_SIZE = (192, 120)
 TIMES = ("0.3333", "0.6667")
 LAYER_MODES = {"flow": 1, "holes": 2, "fallback": 3, "from_previous": 4, "from_current": 5}
 
@@ -59,6 +61,33 @@ def save_avif(rgb, path, size, quality):
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
+
+
+def avif_to_image(path, work):
+    decoded = work / "decoded.png"
+    subprocess.run(
+        ["avifdec", str(path), str(decoded)], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+    )
+    return Image.open(decoded).convert("RGB")
+
+
+def add_thumbnails(folder):
+    """Writes a small picture for every frame of the scene, for the timeline."""
+    manifest_path = folder / "scene.json"
+    manifest = json.loads(manifest_path.read_text())
+    with tempfile.TemporaryDirectory() as work:
+        work = Path(work)
+
+        def thumbnail(name):
+            target = "thumb-" + name
+            save_avif(np.asarray(avif_to_image(folder / name, work)), folder / target, THUMB_SIZE, (34, 44))
+            return target
+
+        manifest["thumbs"] = {
+            "real": [thumbnail(name) for name in manifest["real"]],
+            "generated": [[thumbnail(name) for name in names] for names in manifest["generated"]],
+        }
+    manifest_path.write_text(json.dumps(manifest, indent=1) + "\n")
 
 
 def dump(dumps, number, kind):
@@ -105,16 +134,23 @@ def depth_layers(dumps, number):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--dumps", required=True, type=Path)
-    parser.add_argument("--first", required=True, type=int)
+    parser.add_argument("--dumps", type=Path)
+    parser.add_argument("--first", type=int)
+    parser.add_argument("--thumbs-only", action="store_true", help="only add timeline thumbnails to an existing scene")
     parser.add_argument("--count", type=int, default=31)
     parser.add_argument("--name", required=True)
-    parser.add_argument("--title", required=True)
+    parser.add_argument("--title")
     parser.add_argument("--caption", default="")
     parser.add_argument("--order", type=int, default=100, help="position in the scene list")
     parser.add_argument("--featured", type=int, help="pair index whose layers are written (default: the middle one)")
     parser.add_argument("--out", type=Path, default=ROOT / "site/src/scenes")
     arguments = parser.parse_args()
+
+    if arguments.thumbs_only:
+        add_thumbnails(arguments.out / arguments.name)
+        return
+    if arguments.dumps is None or arguments.first is None or arguments.title is None:
+        parser.error("--dumps, --first and --title are required")
 
     numbers = list(range(arguments.first, arguments.first + arguments.count))
     pairs = len(numbers) - 1
@@ -170,6 +206,7 @@ def main():
         manifest["layers"] = layers
 
     (folder / "scene.json").write_text(json.dumps(manifest, indent=1) + "\n")
+    add_thumbnails(folder)
     total = sum(path.stat().st_size for path in folder.iterdir())
     print(f"{arguments.name}: {total / 1e6:.1f} MB in {len(list(folder.iterdir()))} files")
 

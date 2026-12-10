@@ -1,0 +1,20 @@
+---
+import type { SceneSummary } from "../core/types";
+
+interface Props {
+  scenes: SceneSummary[];
+  firstId: string;
+}
+
+const { scenes, firstId } = Astro.props;
+---
+<div class="scene-switch" role="group" aria-label="Scene">
+  <span class="scene-switch-label">Scene</span>
+  {
+    scenes.map((scene) => (
+      <button type="button" data-scene={scene.id} aria-pressed={scene.id === firstId ? "true" : "false"}>
+        {scene.title}
+      </button>
+    ))
+  }
+</div>

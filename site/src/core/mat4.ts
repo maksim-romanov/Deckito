@@ -76,3 +76,11 @@ export function transform(matrix: Mat4, x: number, y: number, z: number): Vec4 {
     (matrix[row] ?? 0) * x + (matrix[4 + row] ?? 0) * y + (matrix[8 + row] ?? 0) * z + (matrix[12 + row] ?? 0);
   return [component(0), component(1), component(2), component(3)];
 }
+
+export function scaling(x: number, y: number, z: number): Mat4 {
+  const matrix = identity();
+  matrix[0] = x;
+  matrix[5] = y;
+  matrix[10] = z;
+  return matrix;
+}

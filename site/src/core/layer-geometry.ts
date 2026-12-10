@@ -1,11 +1,15 @@
-import { type Mat4, multiply, perspective, rotationX, rotationY, transform, translation } from "./mat4";
+import { type Mat4, multiply, perspective, rotationX, rotationY, scaling, transform, translation } from "./mat4";
 
 export const QUAD_WIDTH = 1.6;
 export const QUAD_HEIGHT = 1;
-const LAYER_GAP = 0.46;
-const CAMERA_DISTANCE = 7.6;
-const DESIGN_ASPECT = 1.25;
+export const GLOW_MARGIN = 0.26;
+const LAYER_GAP = 0.5;
+const CAMERA_DISTANCE = 6.6;
 const FIELD_OF_VIEW = (30 * Math.PI) / 180;
+const TAN_HALF_FIELD = Math.tan(FIELD_OF_VIEW / 2);
+const DESIGN_ASPECT = 2;
+const GROUP_SHIFT = 1.9;
+const PULL_DEPTH = 5.6;
 
 export interface View {
   yaw: number;
@@ -14,51 +18,95 @@ export interface View {
 }
 
 export type Point = readonly [number, number];
+export type Corners = readonly [Point, Point, Point, Point];
 
-export interface ProjectedQuad {
-  corners: readonly [Point, Point, Point, Point];
+/** Everything that decides where one layer is drawn. Animated values run from 0 to 1. */
+export interface StackState {
+  view: View;
+  /** How far the stack has moved aside to make room for a pulled-out card. */
+  focus: number;
+  cardYaw: number;
+  cardPitch: number;
+  reveal: readonly number[];
+  hover: readonly number[];
+  pull: readonly number[];
+}
+
+export interface LayerPose {
+  mvp: Mat4;
+  /** Distance in front of the camera, negative; larger is nearer. */
   viewDepth: number;
+  corners: Corners;
 }
 
 export const layerOffset = (index: number, count: number, spread: number): number =>
   (index - (count - 1) / 2) * LAYER_GAP * spread;
 
-export function viewMatrix(view: View): Mat4 {
+const lerp = (from: number, to: number, amount: number): number => from + (to - from) * amount;
+
+export function viewMatrix(view: Pick<View, "yaw" | "pitch">): Mat4 {
   return multiply(translation(0, 0, -CAMERA_DISTANCE), multiply(rotationX(view.pitch), rotationY(view.yaw)));
 }
 
-export function viewProjection(view: View, aspect: number): Mat4 {
+export function projection(aspect: number): Mat4 {
   const widening = Math.max(1, DESIGN_ASPECT / aspect);
-  const fieldOfView = 2 * Math.atan(Math.tan(FIELD_OF_VIEW / 2) * widening);
-  return multiply(perspective(fieldOfView, aspect, 0.1, 40), viewMatrix(view));
+  const fieldOfView = 2 * Math.atan(TAN_HALF_FIELD * widening);
+  return perspective(fieldOfView, aspect, 0.1, 40);
 }
 
-export function layerModel(index: number, count: number, spread: number): Mat4 {
-  return translation(0, 0, layerOffset(index, count, spread));
+/** Where a pulled-out card sits in front of the camera, and how big it is. */
+export function pulledPlacement(aspect: number): { x: number; y: number; scale: number } {
+  const halfHeight = TAN_HALF_FIELD * PULL_DEPTH * Math.max(1, DESIGN_ASPECT / aspect);
+  const halfWidth = halfHeight * aspect;
+  const wide = aspect >= 1.5;
+  const widthFit = ((wide ? 0.5 : 0.86) * 2 * halfWidth) / QUAD_WIDTH;
+  const heightFit = (0.5 * 2 * halfHeight) / QUAD_HEIGHT;
+  return { x: wide ? halfWidth * 0.3 : 0, y: halfHeight * 0.2, scale: Math.min(widthFit, heightFit) };
 }
 
-/** Where a layer lands on screen, in normalised device coordinates, and how far it is from the camera. */
-export function projectQuad(view: View, aspect: number, index: number, count: number): ProjectedQuad {
-  const projection = multiply(viewProjection(view, aspect), layerModel(index, count, view.spread));
+/** The pose of layer `index`, blending from its place in the stack to the pulled-out card. */
+export function poseLayer(index: number, count: number, state: StackState, aspect: number): LayerPose {
+  const { view } = state;
+  const reveal = state.reveal[index] ?? 1;
+  const hover = state.hover[index] ?? 0;
+  const pull = state.pull[index] ?? 0;
+  const stacked = transform(
+    viewMatrix(view),
+    -state.focus * GROUP_SHIFT + hover * 0.14,
+    (1 - reveal) * -0.5 + hover * 0.1,
+    layerOffset(index, count, view.spread) * reveal + hover * 0.3,
+  );
+  const placement = pulledPlacement(aspect);
+  const yaw = lerp(view.yaw, state.cardYaw, pull);
+  const pitch = lerp(view.pitch, state.cardPitch, pull);
+  const x = lerp(stacked[0], placement.x, pull);
+  const y = lerp(stacked[1], placement.y, pull);
+  const z = lerp(stacked[2], -PULL_DEPTH, pull);
+  const scale = lerp(1, placement.scale, pull);
+  const pose = multiply(
+    translation(x, y, z),
+    multiply(rotationX(pitch), multiply(rotationY(yaw), scaling(scale, scale, 1))),
+  );
+  const mvp = multiply(projection(aspect), pose);
+  return { mvp, viewDepth: z, corners: projectCorners(mvp) };
+}
+
+export function projectCorners(mvp: Mat4): Corners {
   const halfWidth = QUAD_WIDTH / 2;
   const halfHeight = QUAD_HEIGHT / 2;
   const project = (x: number, y: number): Point => {
-    const [clipX, clipY, , clipW] = transform(projection, x, y, 0);
+    const [clipX, clipY, , clipW] = transform(mvp, x, y, 0);
     return [clipX / clipW, clipY / clipW];
   };
-  const centre = transform(multiply(viewMatrix(view), layerModel(index, count, view.spread)), 0, 0, 0);
-  return {
-    corners: [
-      project(-halfWidth, -halfHeight),
-      project(halfWidth, -halfHeight),
-      project(halfWidth, halfHeight),
-      project(-halfWidth, halfHeight),
-    ],
-    viewDepth: centre[2],
-  };
+  return [
+    project(-halfWidth, -halfHeight),
+    project(halfWidth, -halfHeight),
+    project(halfWidth, halfHeight),
+    project(-halfWidth, halfHeight),
+  ];
 }
 
-export function pointInQuad(point: Point, corners: ProjectedQuad["corners"]): boolean {
+export function pointInQuad(point: Point, corners: Corners): boolean {
   let sign = 0;
   for (let index = 0; index < 4; index += 1) {
     const from = corners[index] as Point;
@@ -72,26 +120,23 @@ export function pointInQuad(point: Point, corners: ProjectedQuad["corners"]): bo
   return true;
 }
 
-/** The nearest layer under the point, or -1. */
-export function pickLayer(point: Point, view: View, aspect: number, count: number): number {
+/** The nearest pose under the point, or -1. */
+export function pickPose(point: Point, poses: readonly LayerPose[]): number {
   let best = -1;
   let bestDepth = Number.NEGATIVE_INFINITY;
-  for (let index = 0; index < count; index += 1) {
-    const projected = projectQuad(view, aspect, index, count);
-    if (pointInQuad(point, projected.corners) && projected.viewDepth > bestDepth) {
+  poses.forEach((pose, index) => {
+    if (pointInQuad(point, pose.corners) && pose.viewDepth > bestDepth) {
       best = index;
-      bestDepth = projected.viewDepth;
+      bestDepth = pose.viewDepth;
     }
-  }
+  });
   return best;
 }
 
-/** Layer indices from farthest to nearest, the order to draw them in. */
-export function drawOrder(view: View, aspect: number, count: number): number[] {
-  return Array.from({ length: count }, (_, index) => ({
-    index,
-    depth: projectQuad(view, aspect, index, count).viewDepth,
-  }))
-    .sort((first, second) => first.depth - second.depth)
+/** Layer indices from farthest to nearest, the order to draw them in; a pulled card always comes last. */
+export function drawOrder(poses: readonly LayerPose[], pull: readonly number[]): number[] {
+  return poses
+    .map((pose, index) => ({ index, key: pose.viewDepth + (pull[index] ?? 0) * 100 }))
+    .sort((first, second) => first.key - second.key)
     .map(({ index }) => index);
 }

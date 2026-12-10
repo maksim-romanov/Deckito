@@ -106,6 +106,7 @@ pnpm test && pnpm check && pnpm build && pnpm budget
 
 # a scene = a folder in site/src/scenes/<name>/, built from recorded dumps (never published)
 python3 scripts/make-scene.py --dumps data/diag/163060 --first 210040 --count 31 --name run --order 1 --title "On foot"
+python3 scripts/make-scene.py --thumbs-only --name run    # only (re)build the timeline thumbnails
 ```
 
 Add or delete a scene folder and rebuild; the page lists whatever is there. Pushes to `main` that touch `site/` deploy to GitHub Pages.

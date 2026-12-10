@@ -1,0 +1,15 @@
+---
+interface Props {
+  screens: { id: string; label: string }[];
+}
+
+const { screens } = Astro.props;
+---
+<nav class="dot-nav" aria-label="Sections">
+  {screens.map((screen, index) => (
+    <button type="button" data-goto={screen.id} aria-label={screen.label} aria-current={index === 0 ? "true" : "false"}></button>
+  ))}
+</nav>
+<script>
+  import "../scripts/nav";
+</script>

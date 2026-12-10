@@ -1,43 +1,50 @@
-import { QUAD_HEIGHT, QUAD_WIDTH } from "./layer-geometry";
+import { GLOW_MARGIN, QUAD_HEIGHT, QUAD_WIDTH } from "./layer-geometry";
 import type { Mat4 } from "./mat4";
-import { multiply } from "./mat4";
 
 const VERTEX_SOURCE = `#version 300 es
 uniform mat4 uMvp;
 uniform vec2 uSize;
-out vec2 vUv;
+uniform float uMargin;
+out vec2 vLocal;
 void main() {
   vec2 corner = vec2(float(gl_VertexID & 1), float((gl_VertexID >> 1) & 1));
-  vUv = vec2(corner.x, 1.0 - corner.y);
-  gl_Position = uMvp * vec4((corner - 0.5) * uSize, 0.0, 1.0);
+  vLocal = (corner - 0.5) * (uSize + 2.0 * uMargin);
+  gl_Position = uMvp * vec4(vLocal, 0.0, 1.0);
 }`;
 
 const FRAGMENT_SOURCE = `#version 300 es
 precision highp float;
 uniform sampler2D uTexture;
 uniform vec2 uSize;
+uniform float uMargin;
 uniform float uAlpha;
 uniform vec3 uBorder;
 uniform float uBorderMix;
-in vec2 vUv;
+uniform vec3 uGlowColour;
+uniform float uGlow;
+in vec2 vLocal;
 out vec4 outColour;
 void main() {
-  const float radius = 0.06;
-  vec2 offset = abs(vUv - 0.5) * uSize - (uSize * 0.5 - radius);
+  const float radius = 0.07;
+  vec2 offset = abs(vLocal) - (uSize * 0.5 - radius);
   float distance = length(max(offset, 0.0)) + min(max(offset.x, offset.y), 0.0) - radius;
   float coverage = 1.0 - smoothstep(-0.004, 0.004, distance);
-  float band = smoothstep(-0.03, -0.018, distance);
-  vec3 colour = mix(texture(uTexture, vUv).rgb, uBorder, band * uBorderMix);
-  float alpha = coverage * uAlpha;
-  outColour = vec4(colour * alpha, alpha);
+  float band = smoothstep(-0.035, -0.02, distance);
+  vec2 uv = clamp(vec2(vLocal.x / uSize.x + 0.5, 0.5 - vLocal.y / uSize.y), 0.0, 1.0);
+  vec3 colour = mix(texture(uTexture, uv).rgb, uBorder, band * uBorderMix);
+  float halo = uGlow * pow(1.0 - clamp(distance / uMargin, 0.0, 1.0), 2.2) * (1.0 - coverage);
+  vec3 premultiplied = colour * coverage + uGlowColour * halo;
+  float alpha = min(1.0, coverage + halo * 0.85);
+  outColour = vec4(premultiplied, alpha) * uAlpha;
 }`;
 
 export interface QuadDraw {
   textureId: string;
-  model: Mat4;
+  mvp: Mat4;
   alpha: number;
   border: readonly [number, number, number];
   borderMix: number;
+  glow: number;
 }
 
 function compile(gl: WebGL2RenderingContext, type: number, source: string): WebGLShader {
@@ -100,7 +107,7 @@ export class QuadRenderer {
     }
   }
 
-  draw(viewProjection: Mat4, quads: readonly QuadDraw[]): void {
+  draw(quads: readonly QuadDraw[]): void {
     const { gl, program } = this;
     if (!program || gl.isContextLost()) return;
     gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
@@ -109,14 +116,17 @@ export class QuadRenderer {
     gl.useProgram(program);
     gl.bindVertexArray(this.vertexArray);
     gl.uniform2f(this.uniform("uSize"), QUAD_WIDTH, QUAD_HEIGHT);
+    gl.uniform1f(this.uniform("uMargin"), GLOW_MARGIN);
     for (const quad of quads) {
       const texture = this.textures.get(quad.textureId);
       if (!texture) continue;
       gl.bindTexture(gl.TEXTURE_2D, texture);
-      gl.uniformMatrix4fv(this.uniform("uMvp"), false, multiply(viewProjection, quad.model));
+      gl.uniformMatrix4fv(this.uniform("uMvp"), false, quad.mvp);
       gl.uniform1f(this.uniform("uAlpha"), quad.alpha);
       gl.uniform3f(this.uniform("uBorder"), ...quad.border);
       gl.uniform1f(this.uniform("uBorderMix"), quad.borderMix);
+      gl.uniform3f(this.uniform("uGlowColour"), ...quad.border);
+      gl.uniform1f(this.uniform("uGlow"), quad.glow);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
   }

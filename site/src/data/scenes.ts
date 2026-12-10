@@ -1,4 +1,4 @@
-import type { SceneData, SceneSummary } from "../core/types";
+import type { SceneCatalog, SceneData, SceneSummary } from "../core/types";
 
 interface SceneManifest {
   id: string;
@@ -7,6 +7,7 @@ interface SceneManifest {
   caption: string;
   real: string[];
   generated: string[][];
+  thumbs: { real: string[]; generated: string[][] };
   layers: Record<string, string>;
   featured: number;
 }
@@ -32,13 +33,25 @@ export function sceneData(id: string): SceneData {
   const manifest = Object.values(manifests).find((candidate) => candidate.id === id);
   if (!manifest) throw new Error(`unknown scene ${id}`);
   const url = resolver(id);
+  const urls = (files: string[][]): string[][] => files.map((names) => names.map(url));
   return {
     id,
     title: manifest.title,
     caption: manifest.caption,
     real: manifest.real.map(url),
-    generated: manifest.generated.map((files) => files.map(url)),
+    generated: urls(manifest.generated),
+    thumbs: { real: manifest.thumbs.real.map(url), generated: urls(manifest.thumbs.generated) },
     layers: Object.fromEntries(Object.entries(manifest.layers).map(([key, file]) => [key, url(file)])),
     featured: manifest.featured,
   };
+}
+
+/** What the page needs before any scene file: the list of scenes and the picture to show first. */
+export function sceneCatalog(base: string): SceneCatalog {
+  const scenes = sceneSummaries();
+  const first = scenes[0];
+  if (!first) throw new Error("no scenes in src/scenes");
+  const poster = sceneData(first.id).real[0];
+  if (poster === undefined) throw new Error(`scene ${first.id} has no frames`);
+  return { scenes, firstId: first.id, base, poster };
 }

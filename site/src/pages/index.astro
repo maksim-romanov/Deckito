@@ -1,20 +1,26 @@
 ---
 import ComparePlayer from "../components/ComparePlayer.astro";
 import LayerStack from "../components/LayerStack.astro";
-import type { SceneCatalog } from "../core/types";
-import { sceneData, sceneSummaries } from "../data/scenes";
+import { sceneCatalog } from "../data/scenes";
 import Base from "../layouts/Base.astro";
 
-const scenes = sceneSummaries();
-const first = scenes[0];
-if (!first) throw new Error("no scenes in src/scenes");
-const catalog: SceneCatalog = { scenes, first: sceneData(first.id) };
+const base = import.meta.env.BASE_URL.replace(/\/$/, "");
+const catalog = sceneCatalog(base);
+const screens = [
+  { id: "compare", label: "Compare" },
+  { id: "layers", label: "Take it apart" },
+];
 ---
 <Base
   title="Deckito: 30 real frames, 90 on screen"
   description="Frame generation for the Steam Deck OLED. Drag the divider and see Red Dead Redemption 2 at 30 and at 90 frames per second."
+  catalog={catalog}
+  screens={screens}
 >
-  <link slot="head" rel="preload" as="image" href={catalog.first.real[0]} fetchpriority="high" />
-  <ComparePlayer catalog={catalog} />
+  <Fragment slot="head">
+    <link rel="preload" as="image" href={catalog.poster} fetchpriority="high" />
+    <link rel="preload" as="fetch" crossorigin="anonymous" href={`${base}/scenes/${catalog.firstId}.json`} />
+  </Fragment>
+  <ComparePlayer poster={catalog.poster} />
   <LayerStack />
 </Base>

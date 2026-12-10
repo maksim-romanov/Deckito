@@ -13,7 +13,10 @@
       "complexity": {
         "useLiteralKeys": "off"
       },
-      "preset": "recommended"
+      "preset": "recommended",
+      "style": {
+        "noDescendingSpecificity": "off"
+      }
     }
   }
 }
