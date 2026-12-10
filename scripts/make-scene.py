@@ -4,7 +4,7 @@
     python3 scripts/make-scene.py --dumps data/diag/163060 --first 210030 --count 31 \
         --name run --title "On foot" --caption "..."
 
-Writes site/scenes/<name>/: real frames, the two generated frames of every pair (t = 1/3 and
+Writes site/src/scenes/<name>/: real frames, the two generated frames of every pair (t = 1/3 and
 2/3), the debug layers of one pair, and scene.json. Needs `cargo build --release -p fg-bench`,
 `avifenc`, numpy and Pillow.
 """
@@ -111,8 +111,9 @@ def main():
     parser.add_argument("--name", required=True)
     parser.add_argument("--title", required=True)
     parser.add_argument("--caption", default="")
+    parser.add_argument("--order", type=int, default=100, help="position in the scene list")
     parser.add_argument("--featured", type=int, help="pair index whose layers are written (default: the middle one)")
-    parser.add_argument("--out", type=Path, default=ROOT / "site/scenes")
+    parser.add_argument("--out", type=Path, default=ROOT / "site/src/scenes")
     arguments = parser.parse_args()
 
     numbers = list(range(arguments.first, arguments.first + arguments.count))
@@ -124,6 +125,7 @@ def main():
     manifest = {
         "id": arguments.name,
         "title": arguments.title,
+        "order": arguments.order,
         "caption": arguments.caption,
         "fps": 30,
         "times": [1 / 3, 2 / 3],

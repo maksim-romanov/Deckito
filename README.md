@@ -96,6 +96,18 @@ quality/gate.sh                # the generator's output must match the golden ha
 scripts/build-release.sh       # needs cargo-zigbuild, zig, pnpm, zip
 ```
 
-`crates/fg-gpu` compute shaders (rebuild SPIR-V with `glslangValidator -V`), `crates/fg-layer` the Vulkan layer, `crates/fg-bench` offline runner, `quality/` benchmarks, `decky-plugin/` the Decky plugin, `docs/` notes.
+`crates/fg-gpu` compute shaders (rebuild SPIR-V with `glslangValidator -V`), `crates/fg-layer` the Vulkan layer, `crates/fg-bench` offline runner, `quality/` benchmarks, `decky-plugin/` the Decky plugin, `docs/` notes, `site/` the landing page (Astro).
+
+### Landing page
+
+```sh
+cd site && pnpm install && pnpm dev     # http://localhost:4321/Deckito/
+pnpm test && pnpm check && pnpm build && pnpm budget
+
+# a scene = a folder in site/src/scenes/<name>/, built from recorded dumps (never published)
+python3 scripts/make-scene.py --dumps data/diag/163060 --first 210040 --count 31 --name run --order 1 --title "On foot"
+```
+
+Add or delete a scene folder and rebuild; the page lists whatever is there. Pushes to `main` that touch `site/` deploy to GitHub Pages.
 
 MIT. Third-party components: `THIRD_PARTY.md`.

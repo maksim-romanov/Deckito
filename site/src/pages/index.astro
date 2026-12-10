@@ -1,0 +1,18 @@
+---
+import ComparePlayer from "../components/ComparePlayer.astro";
+import type { SceneCatalog } from "../core/types";
+import { sceneData, sceneSummaries } from "../data/scenes";
+import Base from "../layouts/Base.astro";
+
+const scenes = sceneSummaries();
+const first = scenes[0];
+if (!first) throw new Error("no scenes in src/scenes");
+const catalog: SceneCatalog = { scenes, first: sceneData(first.id) };
+---
+<Base
+  title="Deckito: 30 real frames, 90 on screen"
+  description="Frame generation for the Steam Deck OLED. Drag the divider and see Red Dead Redemption 2 at 30 and at 90 frames per second."
+>
+  <link slot="head" rel="preload" as="image" href={catalog.first.real[0]} fetchpriority="high" />
+  <ComparePlayer catalog={catalog} />
+</Base>
