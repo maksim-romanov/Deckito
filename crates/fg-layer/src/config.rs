@@ -14,7 +14,6 @@ pub enum Mode {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Profile {
     pub mode: Mode,
-    pub radius: u32,
     pub consistency_low: f32,
     pub consistency_high: f32,
     pub hud_threshold: f32,
@@ -39,13 +38,13 @@ pub struct Profile {
     pub real_delay_micros: u32,
     pub min_present_gap_micros: u32,
     pub synthetic_gap_micros: u32,
+    pub acquire_wait_micros: u32,
 }
 
 impl Default for Profile {
     fn default() -> Profile {
         Profile {
             mode: Mode::Off,
-            radius: 2,
             consistency_low: 0.03,
             consistency_high: 0.12,
             hud_threshold: 0.05,
@@ -70,6 +69,7 @@ impl Default for Profile {
             real_delay_micros: 0,
             min_present_gap_micros: 0,
             synthetic_gap_micros: 0,
+            acquire_wait_micros: 4000,
         }
     }
 }
@@ -108,7 +108,6 @@ impl Profile {
                         _ => return Err(format!("line {}: mode must be off, dry or present", number + 1)),
                     }
                 }
-                "radius" => profile.radius = integer()?.clamp(1, 3) as u32,
                 "consistency_low" => profile.consistency_low = float()?,
                 "consistency_high" => profile.consistency_high = float()?,
                 "hud_threshold" => profile.hud_threshold = float()?,
@@ -132,6 +131,7 @@ impl Profile {
                 "synthetic_red_last" => profile.synthetic_red_last = value == "true",
                 "synthetic_red_only" => profile.synthetic_red_only = value == "true",
                 "synthetic_gap_micros" => profile.synthetic_gap_micros = integer()?.min(100_000) as u32,
+                "acquire_wait_micros" => profile.acquire_wait_micros = integer()?.min(50_000) as u32,
                 "real_fps_limit" => profile.real_fps_limit = integer()?.min(240) as u32,
                 _ => return Err(format!("line {}: unknown key {key}", number + 1)),
             }
@@ -141,6 +141,7 @@ impl Profile {
 }
 
 pub struct ProfileFile {
+    error: Option<String>,
     path: PathBuf,
     modified: Option<SystemTime>,
     current: Profile,
@@ -148,9 +149,14 @@ pub struct ProfileFile {
 
 impl ProfileFile {
     pub fn new(path: PathBuf) -> ProfileFile {
-        let mut file = ProfileFile { path, modified: None, current: Profile::default() };
+        let mut file = ProfileFile { path, modified: None, current: Profile::default(), error: None };
         file.refresh();
         file
+    }
+
+    /// The parse error of the last reload, once; a missing file is not an error.
+    pub fn take_error(&mut self) -> Option<String> {
+        self.error.take()
     }
 
     pub fn current(&self) -> &Profile {
@@ -165,10 +171,14 @@ impl ProfileFile {
             return false;
         }
         self.modified = modified;
-        let loaded = std::fs::read_to_string(&self.path)
+        let parsed = std::fs::read_to_string(&self.path)
             .map_err(|error| error.to_string())
-            .and_then(|text| Profile::parse(&text))
-            .unwrap_or_default();
+            .and_then(|text| Profile::parse(&text));
+        self.error = match (&parsed, modified) {
+            (Err(error), Some(_)) => Some(error.clone()),
+            _ => None,
+        };
+        let loaded = parsed.unwrap_or_default();
         let changed = loaded != self.current;
         self.current = loaded;
         changed
@@ -192,9 +202,8 @@ mod tests {
 
     #[test]
     fn parses_values_and_comments() {
-        let profile = Profile::parse("# rdr2\nmode = \"present\"\nradius = 3 # wide\nhud_threshold = 0.1\n").unwrap();
+        let profile = Profile::parse("# rdr2\nmode = \"present\"\nhud_threshold = 0.1 # strict\n").unwrap();
         assert_eq!(profile.mode, Mode::Present);
-        assert_eq!(profile.radius, 3);
         assert_eq!(profile.hud_threshold, 0.1);
         assert_eq!(profile.consistency_low, Profile::default().consistency_low);
     }
@@ -270,12 +279,6 @@ mod tests {
     }
 
     #[test]
-    fn radius_is_clamped() {
-        assert_eq!(Profile::parse("radius = 9").unwrap().radius, 3);
-        assert_eq!(Profile::parse("radius = 0").unwrap().radius, 1);
-    }
-
-    #[test]
     fn rejects_unknown_keys_and_modes() {
         assert!(Profile::parse("speed = 3").is_err());
         assert!(Profile::parse("mode = on").is_err());
@@ -296,7 +299,7 @@ mod tests {
         assert_eq!(file.current().mode, Mode::Dry);
         assert!(!file.refresh());
         std::thread::sleep(std::time::Duration::from_millis(20));
-        std::fs::write(&path, "mode = present\nradius = 1\n").unwrap();
+        std::fs::write(&path, "mode = present\nhud_threshold = 0.1\n").unwrap();
         assert!(file.refresh());
         assert_eq!(file.current().mode, Mode::Present);
         std::fs::write(&path, "garbage").unwrap();
@@ -304,6 +307,19 @@ mod tests {
         std::fs::write(&path, "garbage here").unwrap();
         file.refresh();
         assert_eq!(file.current().mode, Mode::Off);
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn parse_error_is_reported_once_and_a_missing_file_is_not_an_error() {
+        let missing = ProfileFile::new(PathBuf::from("/nonexistent/deckfg/profile.toml"));
+        assert!(missing.error.is_none());
+        let path = std::env::temp_dir().join(format!("deckfg-profile-error-{}.toml", std::process::id()));
+        std::fs::write(&path, "no_such_key = 1\n").unwrap();
+        let mut file = ProfileFile::new(path.clone());
+        let error = file.take_error().expect("unknown key is reported");
+        assert!(error.contains("no_such_key"));
+        assert!(file.take_error().is_none());
         std::fs::remove_file(&path).unwrap();
     }
 }

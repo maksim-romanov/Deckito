@@ -9,7 +9,7 @@ use crate::registry::*;
 use crate::state::*;
 use crate::sync::*;
 
-pub(crate) const EXTRA_IMAGES: u32 = 3;
+pub(crate) const EXTRA_IMAGES: u32 = 5;
 
 pub(crate) unsafe extern "system" fn create_swapchain(
     device: vk::Device,
@@ -24,7 +24,9 @@ pub(crate) unsafe extern "system" fn create_swapchain(
             (current.mode, current.force_fifo)
         },
     );
-    let create = device_fns(device.as_raw()).create_swapchain.unwrap();
+    let Some(create) = device_fns(device.as_raw()).create_swapchain else {
+        return vk::Result::ERROR_INITIALIZATION_FAILED;
+    };
     let mut widened = *info;
     if mode != config::Mode::Off {
         widened.image_usage |= vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_SRC;
@@ -43,6 +45,10 @@ pub(crate) unsafe extern "system" fn create_swapchain(
         widened.min_image_count -= EXTRA_IMAGES;
         widened.image_usage = (*info).image_usage | vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_SRC;
         extended = false;
+        result = create(device, &widened, allocator, swapchain);
+    }
+    if result != vk::Result::SUCCESS && mode != config::Mode::Off {
+        widened = *info;
         result = create(device, &widened, allocator, swapchain);
     }
     let info = &widened;
@@ -71,7 +77,10 @@ pub(crate) unsafe extern "system" fn get_swapchain_images(
     count: *mut u32,
     images: *mut vk::Image,
 ) -> vk::Result {
-    let result = (device_fns(device.as_raw()).get_swapchain_images.unwrap())(device, swapchain, count, images);
+    let Some(get_images) = device_fns(device.as_raw()).get_swapchain_images else {
+        return vk::Result::ERROR_INITIALIZATION_FAILED;
+    };
+    let result = get_images(device, swapchain, count, images);
     if !images.is_null() && (result == vk::Result::SUCCESS || result == vk::Result::INCOMPLETE) {
         guard::observe(|| {
             let mut state = lock();

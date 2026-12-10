@@ -39,7 +39,9 @@ pub(crate) unsafe extern "system" fn queue_submit(
     submits: *const vk::SubmitInfo<'_>,
     fence: vk::Fence,
 ) -> vk::Result {
-    let function = device_fns(queue.as_raw()).queue_submit.unwrap();
+    let Some(function) = device_fns(queue.as_raw()).queue_submit else {
+        return vk::Result::ERROR_INITIALIZATION_FAILED;
+    };
     let _guard = queue_guard();
     function(queue, count, submits, fence)
 }
@@ -50,7 +52,9 @@ pub(crate) unsafe extern "system" fn queue_submit2(
     submits: *const vk::SubmitInfo2<'_>,
     fence: vk::Fence,
 ) -> vk::Result {
-    let function = device_fns(queue.as_raw()).queue_submit2.unwrap();
+    let Some(function) = device_fns(queue.as_raw()).queue_submit2 else {
+        return vk::Result::ERROR_INITIALIZATION_FAILED;
+    };
     let _guard = queue_guard();
     function(queue, count, submits, fence)
 }
@@ -61,13 +65,17 @@ pub(crate) unsafe extern "system" fn queue_bind_sparse(
     binds: *const vk::BindSparseInfo<'_>,
     fence: vk::Fence,
 ) -> vk::Result {
-    let function = device_fns(queue.as_raw()).queue_bind_sparse.unwrap();
+    let Some(function) = device_fns(queue.as_raw()).queue_bind_sparse else {
+        return vk::Result::ERROR_INITIALIZATION_FAILED;
+    };
     let _guard = queue_guard();
     function(queue, count, binds, fence)
 }
 
 pub(crate) unsafe extern "system" fn queue_wait_idle(queue: vk::Queue) -> vk::Result {
-    let function = device_fns(queue.as_raw()).queue_wait_idle.unwrap();
+    let Some(function) = device_fns(queue.as_raw()).queue_wait_idle else {
+        return vk::Result::ERROR_INITIALIZATION_FAILED;
+    };
     let _guard = queue_guard();
     function(queue)
 }
@@ -99,7 +107,9 @@ pub(crate) unsafe extern "system" fn acquire_next_image(
     fence: vk::Fence,
     index: *mut u32,
 ) -> vk::Result {
-    let function = device_fns(device.as_raw()).acquire_next_image.unwrap();
+    let Some(function) = device_fns(device.as_raw()).acquire_next_image else {
+        return vk::Result::ERROR_INITIALIZATION_FAILED;
+    };
     if !PRESENT_ACTIVE.load(Ordering::Relaxed) {
         return function(device, swapchain, timeout, semaphore, fence, index);
     }
@@ -114,7 +124,9 @@ pub(crate) unsafe extern "system" fn acquire_next_image2(
     info: *const vk::AcquireNextImageInfoKHR<'_>,
     index: *mut u32,
 ) -> vk::Result {
-    let function = device_fns(device.as_raw()).acquire_next_image2.unwrap();
+    let Some(function) = device_fns(device.as_raw()).acquire_next_image2 else {
+        return vk::Result::ERROR_INITIALIZATION_FAILED;
+    };
     if !PRESENT_ACTIVE.load(Ordering::Relaxed) {
         return function(device, info, index);
     }

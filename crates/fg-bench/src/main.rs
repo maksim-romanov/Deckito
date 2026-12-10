@@ -3,7 +3,7 @@
 //!
 //! fg-bench --previous A.raw --current B.raw --velocity V.raw --presented S.raw
 //!   --depth-previous DA.raw --depth-current DB.raw --output out.raw
-//!   [--width 1280 --height 800 --t 0.5 --radius 2 --iterations 50]
+//!   [--width 1280 --height 800 --t 0.5 --iterations 50]
 
 use ash::vk;
 use fg_gpu::{Config, FrameGen, Inputs};
@@ -290,7 +290,7 @@ fn run() -> Result<(), String> {
     let extent = vk::Extent2D { width: arguments.number("width", 1280), height: arguments.number("height", 800) };
     let t: f32 = arguments.number("t", 0.5);
     let iterations: u32 = arguments.number::<u32>("iterations", 50).max(1);
-    let config = Config { radius: arguments.number("radius", 2), ..Config::default() };
+    let config = Config { passes: arguments.number::<usize>("passes", 3), ..Config::default() };
 
     unsafe {
         let (instance, context, name) = create_context()?;
@@ -379,8 +379,8 @@ fn run() -> Result<(), String> {
             .map_err(describe)?;
         let milliseconds = (timestamps[1] - timestamps[0]) as f64 * context.timestamp_period as f64 / 1.0e6;
         println!(
-            "gpu time: {:.3} ms per generated frame ({} iterations, {:.3} ms total, window radius {})",
-            milliseconds / iterations as f64, iterations, milliseconds, config.radius
+            "gpu time: {:.3} ms per generated frame ({} iterations, {:.3} ms total)",
+            milliseconds / iterations as f64, iterations, milliseconds
         );
 
         let pointer = device.map_memory(readback_memory, 0, readback_size, vk::MemoryMapFlags::empty()).map_err(describe)?;

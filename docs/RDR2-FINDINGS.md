@@ -32,7 +32,7 @@ The game renders natively at 1280x800 (no upscaling). Swapchain: MAILBOX, 3 imag
 
 ## Current pipeline and how to reproduce
 
-Passes: `dilate.comp` (per pixel, velocity of the closest surface in a 5x5 depth window) and `interpolate.comp` (two-tap warp at t, fallback to the warped current frame where the two samples disagree, depth occlusion rule, HUD restored by mask). Numpy mirror: `reference/src/fgref/mvgen.py`.
+Passes: `scatter.comp` (each current pixel moves along its own velocity to its place at t, nearest depth wins via `atomicMax`), `resolve.comp` (decodes the winners, drops background leaks), `interpolate.comp` (holes take the background flow around them, two-tap warp at t, colour and depth fallbacks, taps off screen use the other frame, HUD restored by mask). The numpy mirror in `reference/src/fgref/mvgen.py` still models the earlier dilate-based pipeline.
 
 | Check | Command (from `reference/`) |
 |---|---|

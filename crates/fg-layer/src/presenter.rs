@@ -64,11 +64,11 @@ impl<T: Send + 'static> Presenter<T> {
         let worker = std::thread::Builder::new()
             .name("deckfg-presenter".into())
             .spawn(move || loop {
-                let mut queue = worker_shared.queue.lock().unwrap();
+                let mut queue = worker_shared.queue.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                 let due = match queue.entries.peek() {
                     None if queue.stopping => return,
                     None => {
-                        drop(worker_shared.wake.wait(queue).unwrap());
+                        drop(worker_shared.wake.wait(queue).unwrap_or_else(|poisoned| poisoned.into_inner()));
                         continue;
                     }
                     Some(entry) => entry.when,
@@ -78,12 +78,12 @@ impl<T: Send + 'static> Presenter<T> {
                     let entry = queue.entries.pop().unwrap();
                     queue.running = true;
                     drop(queue);
-                    run(entry.item);
-                    let mut queue = worker_shared.queue.lock().unwrap();
+                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(entry.item)));
+                    let mut queue = worker_shared.queue.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                     queue.running = false;
                     worker_shared.idle.notify_all();
                 } else if due - now > SPIN_WINDOW {
-                    drop(worker_shared.wake.wait_timeout(queue, due - now - SPIN_WINDOW).unwrap());
+                    drop(worker_shared.wake.wait_timeout(queue, due - now - SPIN_WINDOW).unwrap_or_else(|poisoned| poisoned.into_inner()));
                 } else {
                     drop(queue);
                     std::hint::spin_loop();
@@ -93,8 +93,14 @@ impl<T: Send + 'static> Presenter<T> {
         Presenter { shared, worker: Some(worker) }
     }
 
+    /// Items waiting for their due time plus the one running now.
+    pub fn pending(&self) -> usize {
+        let queue = self.shared.queue.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        queue.entries.len() + usize::from(queue.running)
+    }
+
     pub fn schedule(&self, when: Instant, item: T) {
-        let mut queue = self.shared.queue.lock().unwrap();
+        let mut queue = self.shared.queue.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let sequence = queue.next_sequence;
         queue.next_sequence += 1;
         queue.entries.push(Entry { when, sequence, item });
@@ -105,12 +111,12 @@ impl<T: Send + 'static> Presenter<T> {
     /// worker is idle or `timeout` has passed. Returns whether it went idle.
     pub fn flush(&self, timeout: Duration) -> bool {
         let deadline = Instant::now() + timeout;
-        let mut queue = self.shared.queue.lock().unwrap();
+        let mut queue = self.shared.queue.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         queue.draining = true;
         self.shared.wake.notify_one();
         while !queue.entries.is_empty() || queue.running {
             let Some(remaining) = deadline.checked_duration_since(Instant::now()) else { break };
-            queue = self.shared.idle.wait_timeout(queue, remaining).unwrap().0;
+            queue = self.shared.idle.wait_timeout(queue, remaining).unwrap_or_else(|poisoned| poisoned.into_inner()).0;
         }
         queue.draining = false;
         queue.entries.is_empty() && !queue.running
@@ -119,7 +125,7 @@ impl<T: Send + 'static> Presenter<T> {
 
 impl<T: Send + 'static> Drop for Presenter<T> {
     fn drop(&mut self) {
-        self.shared.queue.lock().unwrap().stopping = true;
+        self.shared.queue.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).stopping = true;
         self.shared.wake.notify_one();
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
@@ -204,5 +210,20 @@ mod tests {
         drop(presenter);
         assert!(started.elapsed() < Duration::from_secs(1));
         assert_eq!(receiver.try_iter().collect::<Vec<_>>(), vec![7, 8]);
+    }
+
+    #[test]
+    fn a_panicking_job_does_not_stop_the_worker() {
+        let (sender, receiver) = mpsc::channel();
+        let presenter = Presenter::new(move |item: u32| {
+            if item == 1 {
+                panic!("job failed");
+            }
+            sender.send(item).unwrap();
+        });
+        presenter.schedule(Instant::now(), 1);
+        presenter.schedule(Instant::now() + Duration::from_millis(20), 2);
+        assert_eq!(receiver.recv_timeout(Duration::from_secs(2)).unwrap(), 2);
+        assert!(presenter.flush(Duration::from_secs(1)));
     }
 }

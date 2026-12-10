@@ -23,7 +23,9 @@ pub(crate) unsafe extern "system" fn destroy_swapchain(
     swapchain: vk::SwapchainKHR,
     allocator: *const vk::AllocationCallbacks<'_>,
 ) {
-    let destroy = device_fns(device.as_raw()).destroy_swapchain.unwrap();
+    let Some(destroy) = device_fns(device.as_raw()).destroy_swapchain else {
+        return;
+    };
     flush_presents();
     guard::observe(|| {
         let mut state = lock();
@@ -34,14 +36,18 @@ pub(crate) unsafe extern "system" fn destroy_swapchain(
 }
 
 pub(crate) unsafe extern "system" fn device_wait_idle(device: vk::Device) -> vk::Result {
-    let wait = device_fns(device.as_raw()).device_wait_idle.unwrap();
+    let Some(wait) = device_fns(device.as_raw()).device_wait_idle else {
+        return vk::Result::ERROR_INITIALIZATION_FAILED;
+    };
     flush_presents();
     wait(device)
 }
 
 pub(crate) unsafe extern "system" fn destroy_device(device: vk::Device, allocator: *const vk::AllocationCallbacks<'_>) {
     let key = dispatch_key(device.as_raw());
-    let destroy = device_fns(device.as_raw()).destroy_device.unwrap();
+    let Some(destroy) = device_fns(device.as_raw()).destroy_device else {
+        return;
+    };
     flush_presents();
     guard::observe(|| release_device_resources(key));
     destroy(device, allocator);

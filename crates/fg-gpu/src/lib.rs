@@ -7,24 +7,43 @@
 use ash::vk;
 use std::io::Cursor;
 
-const DILATE_SPIRV: &[u8] = include_bytes!("../shaders/dilate.spv");
+const SCATTER_SPIRV: &[u8] = include_bytes!("../shaders/scatter.spv");
+const RESOLVE_SPIRV: &[u8] = include_bytes!("../shaders/resolve.spv");
 const INTERPOLATE_SPIRV: &[u8] = include_bytes!("../shaders/interpolate.spv");
+
+const PASSES: usize = 3;
 
 const WORKGROUP: u32 = 8;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Config {
-    pub radius: u32,
+    pub edge_threshold: f32,
+    pub edge_consistency: f32,
+    pub leak_threshold: f32,
+    pub far_tolerance: f32,
     pub consistency_low: f32,
     pub consistency_high: f32,
     pub hud_threshold: f32,
     pub occlusion_low: f32,
     pub occlusion_high: f32,
+    /// Runs only the first `passes` compute passes; for timing each pass in the benchmark.
+    pub passes: usize,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { radius: 2, consistency_low: 0.03, consistency_high: 0.12, hud_threshold: 0.05, occlusion_low: 0.10, occlusion_high: 0.30 }
+        Config {
+            edge_threshold: 0.15,
+            edge_consistency: 0.10,
+            leak_threshold: 0.30,
+            far_tolerance: 0.15,
+            consistency_low: 0.03,
+            consistency_high: 0.12,
+            hud_threshold: 0.05,
+            occlusion_low: 0.10,
+            occlusion_high: 0.30,
+            passes: PASSES,
+        }
     }
 }
 
@@ -44,9 +63,19 @@ pub struct Inputs {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct DilateParams {
+struct ScatterParams {
     size: [i32; 2],
-    radius: i32,
+    t: f32,
+    edge_threshold: f32,
+    edge_consistency: f32,
+    occlusion_low: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct ResolveParams {
+    size: [i32; 2],
+    leak_threshold: f32,
 }
 
 #[repr(C)]
@@ -59,20 +88,23 @@ struct InterpolateParams {
     hud_threshold: f32,
     occlusion_low: f32,
     occlusion_high: f32,
+    far_tolerance: f32,
 }
 
 pub struct FrameGen {
     extent: vk::Extent2D,
     samplers: [vk::Sampler; 2],
-    set_layouts: [vk::DescriptorSetLayout; 2],
-    pipeline_layouts: [vk::PipelineLayout; 2],
-    modules: [vk::ShaderModule; 2],
-    pipelines: [vk::Pipeline; 2],
+    set_layouts: [vk::DescriptorSetLayout; PASSES],
+    pipeline_layouts: [vk::PipelineLayout; PASSES],
+    modules: [vk::ShaderModule; PASSES],
+    pipelines: [vk::Pipeline; PASSES],
     pool: vk::DescriptorPool,
-    sets: [vk::DescriptorSet; 2],
-    flow_image: vk::Image,
-    flow_memory: vk::DeviceMemory,
-    flow_view: vk::ImageView,
+    sets: [vk::DescriptorSet; PASSES],
+    key_buffer: vk::Buffer,
+    key_memory: vk::DeviceMemory,
+    resolved_image: vk::Image,
+    resolved_memory: vk::DeviceMemory,
+    resolved_view: vk::ImageView,
 }
 
 fn binding<'a>(
@@ -100,6 +132,18 @@ fn write<'a>(
     vk::WriteDescriptorSet::default().dst_set(set).dst_binding(binding).descriptor_type(kind).image_info(info)
 }
 
+fn write_buffer<'a>(
+    set: vk::DescriptorSet,
+    binding: u32,
+    info: &'a [vk::DescriptorBufferInfo],
+) -> vk::WriteDescriptorSet<'a> {
+    vk::WriteDescriptorSet::default()
+        .dst_set(set)
+        .dst_binding(binding)
+        .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+        .buffer_info(info)
+}
+
 fn describe(error: vk::Result) -> String {
     format!("{error:?}")
 }
@@ -108,12 +152,36 @@ fn bytes_of<T: Copy>(value: &T) -> &[u8] {
     unsafe { std::slice::from_raw_parts(value as *const T as *const u8, std::mem::size_of::<T>()) }
 }
 
+unsafe fn allocate_device_local(
+    device: &ash::Device,
+    memory_properties: &vk::PhysicalDeviceMemoryProperties,
+    requirements: vk::MemoryRequirements,
+) -> Result<vk::DeviceMemory, String> {
+    let memory_type = (0..memory_properties.memory_type_count)
+        .find(|&candidate| {
+            requirements.memory_type_bits & (1 << candidate) != 0
+                && memory_properties.memory_types[candidate as usize]
+                    .property_flags
+                    .contains(vk::MemoryPropertyFlags::DEVICE_LOCAL)
+        })
+        .ok_or("no device local memory")?;
+    device
+        .allocate_memory(
+            &vk::MemoryAllocateInfo::default().allocation_size(requirements.size).memory_type_index(memory_type),
+            None,
+        )
+        .map_err(describe)
+}
+
 impl FrameGen {
     pub unsafe fn new(
         device: &ash::Device,
         memory_properties: &vk::PhysicalDeviceMemoryProperties,
         extent: vk::Extent2D,
     ) -> Result<FrameGen, String> {
+        if (extent.width as u64) * (extent.height as u64) >= 1 << 20 {
+            return Err(format!("{}x{} does not fit the 20-bit pixel index of the scatter key", extent.width, extent.height));
+        }
         let sampler = |filter: vk::Filter| {
             device
                 .create_sampler(
@@ -130,36 +198,48 @@ impl FrameGen {
         let linear = sampler(vk::Filter::LINEAR)?;
         let nearest = sampler(vk::Filter::NEAREST)?;
 
-        let dilate_samplers = [nearest, nearest, nearest];
+        let scatter_samplers = [linear, nearest, nearest, nearest, nearest];
+        let resolve_samplers = [nearest, nearest, nearest];
         let interpolate_samplers = [linear, linear, nearest, nearest, nearest, nearest, nearest];
         let sampled = vk::DescriptorType::COMBINED_IMAGE_SAMPLER;
         let storage = vk::DescriptorType::STORAGE_IMAGE;
-        let dilate_bindings = [
-            binding(0, sampled, Some(&dilate_samplers)),
-            binding(1, sampled, Some(&dilate_samplers)),
+        let buffer = vk::DescriptorType::STORAGE_BUFFER;
+        let scatter_bindings = [
+            binding(0, sampled, Some(&scatter_samplers)),
+            binding(1, sampled, Some(&scatter_samplers)),
+            binding(2, sampled, Some(&scatter_samplers)),
+            binding(3, sampled, Some(&scatter_samplers)),
+            binding(4, sampled, Some(&scatter_samplers)),
+            binding(5, buffer, None),
+        ];
+        let resolve_bindings = [
+            binding(0, buffer, None),
+            binding(1, sampled, Some(&resolve_samplers)),
             binding(2, storage, None),
         ];
         let interpolate_bindings = [
             binding(0, sampled, Some(&interpolate_samplers)),
             binding(1, sampled, Some(&interpolate_samplers)),
             binding(2, sampled, Some(&interpolate_samplers)),
-            binding(3, sampled, Some(&interpolate_samplers)),
+            binding(3, storage, None),
             binding(4, storage, None),
             binding(5, sampled, Some(&interpolate_samplers)),
             binding(6, sampled, Some(&interpolate_samplers)),
         ];
-        let set_layouts = [
-            device
-                .create_descriptor_set_layout(&vk::DescriptorSetLayoutCreateInfo::default().bindings(&dilate_bindings), None)
-                .map_err(describe)?,
-            device
-                .create_descriptor_set_layout(&vk::DescriptorSetLayoutCreateInfo::default().bindings(&interpolate_bindings), None)
-                .map_err(describe)?,
-        ];
+        let mut set_layouts = [vk::DescriptorSetLayout::null(); PASSES];
+        for (index, bindings) in [&scatter_bindings[..], &resolve_bindings[..], &interpolate_bindings[..]].into_iter().enumerate() {
+            set_layouts[index] = device
+                .create_descriptor_set_layout(&vk::DescriptorSetLayoutCreateInfo::default().bindings(bindings), None)
+                .map_err(describe)?;
+        }
 
-        let push_sizes = [std::mem::size_of::<DilateParams>(), std::mem::size_of::<InterpolateParams>()];
-        let mut pipeline_layouts = [vk::PipelineLayout::null(); 2];
-        for index in 0..2 {
+        let push_sizes = [
+            std::mem::size_of::<ScatterParams>(),
+            std::mem::size_of::<ResolveParams>(),
+            std::mem::size_of::<InterpolateParams>(),
+        ];
+        let mut pipeline_layouts = [vk::PipelineLayout::null(); PASSES];
+        for index in 0..PASSES {
             let ranges = [vk::PushConstantRange::default()
                 .stage_flags(vk::ShaderStageFlags::COMPUTE)
                 .size(push_sizes[index] as u32)];
@@ -172,87 +252,78 @@ impl FrameGen {
                 .map_err(describe)?;
         }
 
-        let mut modules = [vk::ShaderModule::null(); 2];
-        for (index, spirv) in [DILATE_SPIRV, INTERPOLATE_SPIRV].into_iter().enumerate() {
+        let mut modules = [vk::ShaderModule::null(); PASSES];
+        for (index, spirv) in [SCATTER_SPIRV, RESOLVE_SPIRV, INTERPOLATE_SPIRV].into_iter().enumerate() {
             let code = ash::util::read_spv(&mut Cursor::new(spirv)).map_err(|error| error.to_string())?;
             modules[index] = device
                 .create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&code), None)
                 .map_err(describe)?;
         }
 
-        let dilate_stage = vk::PipelineShaderStageCreateInfo::default()
-            .stage(vk::ShaderStageFlags::COMPUTE)
-            .module(modules[0])
-            .name(c"main");
-        let interpolate_stage = vk::PipelineShaderStageCreateInfo::default()
-            .stage(vk::ShaderStageFlags::COMPUTE)
-            .module(modules[1])
-            .name(c"main");
+        let stages: Vec<_> = modules
+            .iter()
+            .map(|module| vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::COMPUTE).module(*module).name(c"main"))
+            .collect();
+        let infos: Vec<_> = (0..PASSES)
+            .map(|index| vk::ComputePipelineCreateInfo::default().stage(stages[index]).layout(pipeline_layouts[index]))
+            .collect();
         let created = device
-            .create_compute_pipelines(
-                vk::PipelineCache::null(),
-                &[
-                    vk::ComputePipelineCreateInfo::default().stage(dilate_stage).layout(pipeline_layouts[0]),
-                    vk::ComputePipelineCreateInfo::default().stage(interpolate_stage).layout(pipeline_layouts[1]),
-                ],
-                None,
-            )
+            .create_compute_pipelines(vk::PipelineCache::null(), &infos, None)
             .map_err(|(_, error)| describe(error))?;
-        let pipelines = [created[0], created[1]];
+        let pipelines = [created[0], created[1], created[2]];
 
         let pool_sizes = [
             vk::DescriptorPoolSize::default().ty(sampled).descriptor_count(12),
-            vk::DescriptorPoolSize::default().ty(storage).descriptor_count(2),
+            vk::DescriptorPoolSize::default().ty(storage).descriptor_count(3),
+            vk::DescriptorPoolSize::default().ty(buffer).descriptor_count(2),
         ];
         let pool = device
             .create_descriptor_pool(
-                &vk::DescriptorPoolCreateInfo::default().max_sets(2).pool_sizes(&pool_sizes),
+                &vk::DescriptorPoolCreateInfo::default().max_sets(PASSES as u32).pool_sizes(&pool_sizes),
                 None,
             )
             .map_err(describe)?;
         let allocated = device
             .allocate_descriptor_sets(&vk::DescriptorSetAllocateInfo::default().descriptor_pool(pool).set_layouts(&set_layouts))
             .map_err(describe)?;
-        let sets = [allocated[0], allocated[1]];
+        let sets = [allocated[0], allocated[1], allocated[2]];
 
-        let flow_extent = vk::Extent3D { width: extent.width, height: extent.height, depth: 1 };
-        let flow_image = device
+        let key_buffer = device
+            .create_buffer(
+                &vk::BufferCreateInfo::default()
+                    .size(extent.width as u64 * extent.height as u64 * 4)
+                    .usage(vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST)
+                    .sharing_mode(vk::SharingMode::EXCLUSIVE),
+                None,
+            )
+            .map_err(describe)?;
+        let key_memory = allocate_device_local(device, memory_properties, device.get_buffer_memory_requirements(key_buffer))?;
+        device.bind_buffer_memory(key_buffer, key_memory, 0).map_err(describe)?;
+
+        let resolved_image = device
             .create_image(
                 &vk::ImageCreateInfo::default()
                     .image_type(vk::ImageType::TYPE_2D)
-                    .format(vk::Format::R16G16_SFLOAT)
-                    .extent(flow_extent)
+                    .format(vk::Format::R32G32_UINT)
+                    .extent(vk::Extent3D { width: extent.width, height: extent.height, depth: 1 })
                     .mip_levels(1)
                     .array_layers(1)
                     .samples(vk::SampleCountFlags::TYPE_1)
                     .tiling(vk::ImageTiling::OPTIMAL)
-                    .usage(vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::SAMPLED)
+                    .usage(vk::ImageUsageFlags::STORAGE)
                     .initial_layout(vk::ImageLayout::UNDEFINED),
                 None,
             )
             .map_err(describe)?;
-        let requirements = device.get_image_memory_requirements(flow_image);
-        let memory_type = (0..memory_properties.memory_type_count)
-            .find(|&candidate| {
-                requirements.memory_type_bits & (1 << candidate) != 0
-                    && memory_properties.memory_types[candidate as usize]
-                        .property_flags
-                        .contains(vk::MemoryPropertyFlags::DEVICE_LOCAL)
-            })
-            .ok_or("no device local memory")?;
-        let flow_memory = device
-            .allocate_memory(
-                &vk::MemoryAllocateInfo::default().allocation_size(requirements.size).memory_type_index(memory_type),
-                None,
-            )
-            .map_err(describe)?;
-        device.bind_image_memory(flow_image, flow_memory, 0).map_err(describe)?;
-        let flow_view = device
+        let resolved_memory =
+            allocate_device_local(device, memory_properties, device.get_image_memory_requirements(resolved_image))?;
+        device.bind_image_memory(resolved_image, resolved_memory, 0).map_err(describe)?;
+        let resolved_view = device
             .create_image_view(
                 &vk::ImageViewCreateInfo::default()
-                    .image(flow_image)
+                    .image(resolved_image)
                     .view_type(vk::ImageViewType::TYPE_2D)
-                    .format(vk::Format::R16G16_SFLOAT)
+                    .format(vk::Format::R32G32_UINT)
                     .subresource_range(
                         vk::ImageSubresourceRange::default().aspect_mask(vk::ImageAspectFlags::COLOR).level_count(1).layer_count(1),
                     ),
@@ -269,9 +340,11 @@ impl FrameGen {
             pipelines,
             pool,
             sets,
-            flow_image,
-            flow_memory,
-            flow_view,
+            key_buffer,
+            key_memory,
+            resolved_image,
+            resolved_memory,
+            resolved_view,
         })
     }
 
@@ -285,23 +358,29 @@ impl FrameGen {
         let current = image(inputs.current, read);
         let velocity = image(inputs.velocity, read);
         let presented = image(inputs.presented, read);
-        let flow_storage = image(self.flow_view, general);
-        let flow_sampled = image(self.flow_view, general);
+        let resolved = image(self.resolved_view, general);
         let depth_previous = image(inputs.depth_previous, inputs.depth_layout);
         let depth_current = image(inputs.depth_current, inputs.depth_layout);
         let output = image(inputs.output, general);
+        let keys = [vk::DescriptorBufferInfo::default().buffer(self.key_buffer).range(vk::WHOLE_SIZE)];
         let sampled = vk::DescriptorType::COMBINED_IMAGE_SAMPLER;
         let storage = vk::DescriptorType::STORAGE_IMAGE;
-        let [dilate, interpolate] = self.sets;
+        let [scatter, resolve, interpolate] = self.sets;
         device.update_descriptor_sets(
             &[
-                write(dilate, 0, sampled, &velocity),
-                write(dilate, 1, sampled, &depth_current),
-                write(dilate, 2, storage, &flow_storage),
+                write(scatter, 0, sampled, &previous),
+                write(scatter, 1, sampled, &current),
+                write(scatter, 2, sampled, &velocity),
+                write(scatter, 3, sampled, &depth_previous),
+                write(scatter, 4, sampled, &depth_current),
+                write_buffer(scatter, 5, &keys),
+                write_buffer(resolve, 0, &keys),
+                write(resolve, 1, sampled, &velocity),
+                write(resolve, 2, storage, &resolved),
                 write(interpolate, 0, sampled, &previous),
                 write(interpolate, 1, sampled, &current),
                 write(interpolate, 2, sampled, &presented),
-                write(interpolate, 3, sampled, &flow_sampled),
+                write(interpolate, 3, storage, &resolved),
                 write(interpolate, 4, storage, &output),
                 write(interpolate, 5, sampled, &depth_previous),
                 write(interpolate, 6, sampled, &depth_current),
@@ -318,44 +397,77 @@ impl FrameGen {
             .new_layout(vk::ImageLayout::GENERAL)
             .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
             .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
-            .image(self.flow_image)
+            .image(self.resolved_image)
             .subresource_range(range);
+        let before_clear = vk::MemoryBarrier::default()
+            .src_access_mask(vk::AccessFlags::SHADER_READ | vk::AccessFlags::SHADER_WRITE)
+            .dst_access_mask(vk::AccessFlags::TRANSFER_WRITE);
         device.cmd_pipeline_barrier(
             command_buffer,
             vk::PipelineStageFlags::COMPUTE_SHADER,
-            vk::PipelineStageFlags::COMPUTE_SHADER,
+            vk::PipelineStageFlags::COMPUTE_SHADER | vk::PipelineStageFlags::TRANSFER,
             vk::DependencyFlags::empty(),
-            &[],
+            &[before_clear],
             &[],
             &[to_general],
         );
-
-        let size = [self.extent.width as i32, self.extent.height as i32];
-        device.cmd_bind_pipeline(command_buffer, vk::PipelineBindPoint::COMPUTE, self.pipelines[0]);
-        device.cmd_bind_descriptor_sets(
-            command_buffer, vk::PipelineBindPoint::COMPUTE, self.pipeline_layouts[0], 0, &[self.sets[0]], &[],
-        );
-        let dilate = DilateParams { size, radius: config.radius as i32 };
-        device.cmd_push_constants(command_buffer, self.pipeline_layouts[0], vk::ShaderStageFlags::COMPUTE, 0, bytes_of(&dilate));
-        device.cmd_dispatch(command_buffer, self.extent.width.div_ceil(WORKGROUP), self.extent.height.div_ceil(WORKGROUP), 1);
-
-        let written = vk::MemoryBarrier::default()
-            .src_access_mask(vk::AccessFlags::SHADER_WRITE)
-            .dst_access_mask(vk::AccessFlags::SHADER_READ);
+        device.cmd_fill_buffer(command_buffer, self.key_buffer, 0, vk::WHOLE_SIZE, 0);
+        let cleared = vk::MemoryBarrier::default()
+            .src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
+            .dst_access_mask(vk::AccessFlags::SHADER_READ | vk::AccessFlags::SHADER_WRITE);
         device.cmd_pipeline_barrier(
             command_buffer,
-            vk::PipelineStageFlags::COMPUTE_SHADER,
+            vk::PipelineStageFlags::TRANSFER,
             vk::PipelineStageFlags::COMPUTE_SHADER,
             vk::DependencyFlags::empty(),
-            &[written],
+            &[cleared],
             &[],
             &[],
         );
 
-        device.cmd_bind_pipeline(command_buffer, vk::PipelineBindPoint::COMPUTE, self.pipelines[1]);
-        device.cmd_bind_descriptor_sets(
-            command_buffer, vk::PipelineBindPoint::COMPUTE, self.pipeline_layouts[1], 0, &[self.sets[1]], &[],
-        );
+        let size = [self.extent.width as i32, self.extent.height as i32];
+        let groups = (self.extent.width.div_ceil(WORKGROUP), self.extent.height.div_ceil(WORKGROUP));
+        let written = vk::MemoryBarrier::default()
+            .src_access_mask(vk::AccessFlags::SHADER_WRITE)
+            .dst_access_mask(vk::AccessFlags::SHADER_READ | vk::AccessFlags::SHADER_WRITE);
+        let pass = |index: usize, push: &[u8]| {
+            device.cmd_bind_pipeline(command_buffer, vk::PipelineBindPoint::COMPUTE, self.pipelines[index]);
+            device.cmd_bind_descriptor_sets(
+                command_buffer, vk::PipelineBindPoint::COMPUTE, self.pipeline_layouts[index], 0, &[self.sets[index]], &[],
+            );
+            device.cmd_push_constants(command_buffer, self.pipeline_layouts[index], vk::ShaderStageFlags::COMPUTE, 0, push);
+            device.cmd_dispatch(command_buffer, groups.0, groups.1, 1);
+        };
+        let between = || {
+            device.cmd_pipeline_barrier(
+                command_buffer,
+                vk::PipelineStageFlags::COMPUTE_SHADER,
+                vk::PipelineStageFlags::COMPUTE_SHADER,
+                vk::DependencyFlags::empty(),
+                &[written],
+                &[],
+                &[],
+            );
+        };
+
+        let scatter = ScatterParams {
+            size,
+            t,
+            edge_threshold: config.edge_threshold,
+            edge_consistency: config.edge_consistency,
+            occlusion_low: config.occlusion_low,
+        };
+        pass(0, bytes_of(&scatter));
+        between();
+        if config.passes < 2 {
+            return;
+        }
+        let resolve = ResolveParams { size, leak_threshold: config.leak_threshold };
+        pass(1, bytes_of(&resolve));
+        between();
+        if config.passes < 3 {
+            return;
+        }
         let interpolate = InterpolateParams {
             size,
             t,
@@ -364,15 +476,17 @@ impl FrameGen {
             hud_threshold: config.hud_threshold,
             occlusion_low: config.occlusion_low,
             occlusion_high: config.occlusion_high,
+            far_tolerance: config.far_tolerance,
         };
-        device.cmd_push_constants(command_buffer, self.pipeline_layouts[1], vk::ShaderStageFlags::COMPUTE, 0, bytes_of(&interpolate));
-        device.cmd_dispatch(command_buffer, self.extent.width.div_ceil(WORKGROUP), self.extent.height.div_ceil(WORKGROUP), 1);
+        pass(2, bytes_of(&interpolate));
     }
 
     pub unsafe fn destroy(&mut self, device: &ash::Device) {
-        device.destroy_image_view(self.flow_view, None);
-        device.destroy_image(self.flow_image, None);
-        device.free_memory(self.flow_memory, None);
+        device.destroy_image_view(self.resolved_view, None);
+        device.destroy_image(self.resolved_image, None);
+        device.free_memory(self.resolved_memory, None);
+        device.destroy_buffer(self.key_buffer, None);
+        device.free_memory(self.key_memory, None);
         device.destroy_descriptor_pool(self.pool, None);
         for pipeline in self.pipelines {
             device.destroy_pipeline(pipeline, None);

@@ -42,12 +42,12 @@ fn describe(error: vk::Result) -> String {
 
 pub fn gpu_config(profile: &Profile) -> fg_gpu::Config {
     fg_gpu::Config {
-        radius: profile.radius,
         consistency_low: profile.consistency_low,
         consistency_high: profile.consistency_high,
         hud_threshold: profile.hud_threshold,
         occlusion_low: profile.occlusion_low,
         occlusion_high: profile.occlusion_high,
+        ..fg_gpu::Config::default()
     }
 }
 

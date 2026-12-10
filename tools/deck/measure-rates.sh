@@ -1,6 +1,6 @@
 #!/bin/bash
 # usage: measure.sh "<profile extra lines>" label  -> real/s shown/s flips/s over 10 s
-BASE='mode = present\nradius = 2\nreal_fps_limit = 0\noverlay = true\ngenerated_marker = true\nforce_fifo = true\n'
+BASE='mode = present\nreal_fps_limit = 0\noverlay = true\ngenerated_marker = true\nforce_fifo = true\n'
 ssh -o BatchMode=yes deck "printf '$BASE$1' > ~/.config/deck-framegen/profiles/rdr2.toml"; sleep 7
 ssh -o BatchMode=yes deck 'export XDG_RUNTIME_DIR=/run/user/1000 GAMESCOPE_WAYLAND_DISPLAY=gamescope-0
 D=$(for d in $(ls -td ~/deckfg-diag/*/ | head -8); do grep -q "process=RDR2" ${d}layer.log 2>/dev/null && [ -f ${d}counters.log ] && { echo $d; break; }; done)
