@@ -45,3 +45,23 @@ jobs:
         working-directory: decky-plugin
       - run: pnpm build
         working-directory: decky-plugin
+  site:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: 10 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: pnpm, cache-dependency-path: site/pnpm-lock.yaml }
+      - run: pnpm install --frozen-lockfile
+        working-directory: site
+      - run: pnpm lint
+        working-directory: site
+      - run: pnpm check
+        working-directory: site
+      - run: pnpm test
+        working-directory: site
+      - run: pnpm build
+        working-directory: site
+      - run: pnpm budget
+        working-directory: site

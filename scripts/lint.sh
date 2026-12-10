@@ -9,10 +9,12 @@ if [[ "${1:-}" == "--fix" ]]; then
     uvx ruff format .
     uvx ruff check --fix .
     (cd decky-plugin && pnpm exec biome check --write .)
+    (cd site && pnpm exec biome check --write .)
 else
     cargo fmt --all --check
     cargo clippy --workspace --all-targets -- -D warnings
     uvx ruff format --check .
     uvx ruff check .
     (cd decky-plugin && pnpm exec biome check .)
+    (cd site && pnpm lint && pnpm check)
 fi

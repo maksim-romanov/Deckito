@@ -1,0 +1,101 @@
+---
+interface Props {
+  poster: string;
+}
+
+const { poster } = Astro.props;
+---
+<section id="compare" class="screen compare" aria-labelledby="headline">
+  <div class="screen-inner">
+    <header class="screen-head">
+      <h1 id="headline" class="visually-hidden">Deckito: 30 fps in, 90 fps out</h1>
+    </header>
+
+    <div
+      class="stage"
+      data-stage
+      role="group"
+      tabindex="0"
+      aria-label="Before and after comparison"
+      aria-describedby="stage-help"
+    >
+      <div class="pane" data-pane="original"><div class="zoomed"><canvas width="960" height="600" aria-hidden="true"></canvas></div></div>
+      <div class="pane pane-deckito" data-pane="deckito"><div class="zoomed"><canvas width="960" height="600" aria-hidden="true"></canvas></div></div>
+      <img
+        class="poster"
+        data-poster
+        src={poster}
+        width="960"
+        height="600"
+        alt="Red Dead Redemption 2: a dusty street with riders"
+        fetchpriority="high"
+        decoding="async"
+      />
+
+      <p class="chip chip-left"><b>Original</b><span data-left-meta>31 frames · 30 fps</span></p>
+      <p class="chip chip-right"><b>With Deckito</b><span data-right-meta>91 frames · 90 fps</span></p>
+      <p class="chip chip-counter" data-counter>real 0</p>
+
+      <div class="divider" role="slider" tabindex="0" aria-label="Comparison position" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50">
+        <span class="handle" aria-hidden="true"></span>
+      </div>
+
+      <div class="controls controls-left" data-controls>
+      <button class="icon-button" type="button" data-play aria-pressed="false" aria-label="Play">
+        <svg class="icon-play" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11l9-5.5z" /></svg>
+        <svg class="icon-pause" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5h3v11H4zM9 2.5h3v11H9z" /></svg>
+      </button>
+      <div class="segmented" role="group" aria-label="Speed">
+        <button type="button" data-speed="0.5" aria-pressed="false">1×</button>
+        <button type="button" data-speed="0.25" aria-pressed="true">0.5×</button>
+        <button type="button" data-speed="0.125" aria-pressed="false">0.25×</button>
+      </div>
+    </div>
+      <div class="controls controls-right" data-controls>
+        <button type="button" data-zoom="out" aria-label="Zoom out">−</button>
+        <span data-zoom-label>1×</span>
+        <button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+        <button type="button" data-zoom="fit">Fit</button>
+      </div>
+
+      <p class="status" data-status role="status">Loading frames…</p>
+      <button class="pill retry" type="button" data-retry hidden>Try again</button>
+    </div>
+
+    <p class="visually-hidden" id="stage-help">Press space to pause, comma and period to step one frame, arrow keys on the handle to move it.</p>
+    <div class="stage-tools">
+      <p class="note" data-note hidden></p>
+    </div>
+
+    <section class="timeline" data-timeline aria-label="Timeline">
+      <div class="timeline-head">
+        <span class="eyebrow">Timeline</span>
+        <span class="hint">Ctrl + scroll to zoom · drag to pan · click to jump</span>
+        <div class="zoom-box">
+          <button type="button" data-timeline-zoom="out" aria-label="Zoom timeline out">−</button>
+          <span data-timeline-zoom-label>3×</span>
+          <button type="button" data-timeline-zoom="in" aria-label="Zoom timeline in">+</button>
+          <button type="button" data-timeline-zoom="fit">Fit</button>
+        </div>
+      </div>
+      <div class="timeline-body">
+        <div class="row-labels">
+          <p><b>Original</b><span data-original-count>31 frames</span></p>
+          <p class="with"><b>With Deckito</b><span data-deckito-count>91 frames</span></p>
+        </div>
+        <div class="scroller" data-scroller>
+          <div class="track" data-track>
+            <div class="row" data-row="original"></div>
+            <div class="row" data-row="deckito"></div>
+            <div class="playhead" data-playhead><span class="grip"></span></div>
+          </div>
+        </div>
+      </div>
+      <div class="seeker" data-seeker role="slider" tabindex="0" aria-label="Frame on screen" aria-valuemin="0" aria-valuemax="89" aria-valuenow="0"></div>
+    </section>
+  </div>
+</section>
+
+<script>
+  import "../scripts/compare";
+</script>

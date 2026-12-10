@@ -10,3 +10,6 @@ dist/
 *.tsbuildinfo
 .pytest_cache/
 /dist-release
+
+/site/dist
+/site/.astro

@@ -1,0 +1,39 @@
+---
+import "../styles/base.css";
+
+const base = import.meta.env.BASE_URL.replace(/\/$/, "");
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="robots" content="noindex" />
+    <title>Not found · Deckito</title>
+    <link rel="icon" href={`${base}/favicon.svg`} type="image/svg+xml" />
+  </head>
+  <body class="not-found">
+    <main>
+      <p class="eyebrow accent">404</p>
+      <h1>This frame was never generated</h1>
+      <p><a href={`${base}/`}>Back to Deckito</a></p>
+    </main>
+  </body>
+</html>
+
+<style>
+  .not-found {
+    display: grid;
+    min-height: 100svh;
+    place-items: center;
+    text-align: center;
+  }
+  h1 {
+    margin: 8px 0 16px;
+    font-size: clamp(24px, 5vw, 40px);
+  }
+  a {
+    color: var(--accent, #ff7a45);
+  }
+</style>

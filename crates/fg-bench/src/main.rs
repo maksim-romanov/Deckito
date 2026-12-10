@@ -399,6 +399,7 @@ fn run() -> Result<(), String> {
     let config = Config {
         passes: arguments.number::<usize>("passes", 3),
         vignette: arguments.number::<f32>("vignette", 0.0),
+        layer: arguments.number::<i32>("layer", 0),
         hold_circles,
         ..Config::default()
     };
