@@ -1,5 +1,6 @@
 ---
 import ComparePlayer from "../components/ComparePlayer.astro";
+import LayerStack from "../components/LayerStack.astro";
 import type { SceneCatalog } from "../core/types";
 import { sceneData, sceneSummaries } from "../data/scenes";
 import Base from "../layouts/Base.astro";
@@ -15,4 +16,5 @@ const catalog: SceneCatalog = { scenes, first: sceneData(first.id) };
 >
   <link slot="head" rel="preload" as="image" href={catalog.first.real[0]} fetchpriority="high" />
   <ComparePlayer catalog={catalog} />
+  <LayerStack />
 </Base>

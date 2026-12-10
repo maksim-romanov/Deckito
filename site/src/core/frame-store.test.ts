@@ -47,6 +47,20 @@ describe("FrameStore", () => {
     expect(closed.length).toBeGreaterThan(0);
   });
 
+  it("never evicts a frame the latest request still needs", async () => {
+    const scene = makeScene(31);
+    const store = new FrameStore(scene);
+    const all = scene.allKeysInPlayOrder();
+    store.fetchInOrder(all);
+    await settle();
+    await settle();
+    store.want(all.slice(0, 40));
+    store.want(all.slice(30, 60));
+    await settle();
+    await settle();
+    expect(store.hasAll(all.slice(30, 60))).toBe(true);
+  });
+
   it("reports a failed download", async () => {
     vi.stubGlobal(
       "fetch",

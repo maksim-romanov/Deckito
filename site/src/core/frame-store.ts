@@ -16,6 +16,7 @@ export class FrameStore {
   private readonly decoding = new Set<string>();
   private readonly listeners = new Set<Listener>();
   private readonly queue: string[] = [];
+  private wanted: ReadonlySet<string> = new Set();
   private active = 0;
   private closed = false;
 
@@ -38,7 +39,7 @@ export class FrameStore {
   }
 
   want(keys: readonly string[]): void {
-    const wanted = new Set(keys);
+    this.wanted = new Set(keys);
     for (const key of keys) {
       const blob = this.blobs.get(key);
       if (!blob || this.bitmaps.has(key) || this.decoding.has(key)) continue;
@@ -50,7 +51,7 @@ export class FrameStore {
             return;
           }
           this.bitmaps.set(key, bitmap);
-          this.evict(wanted);
+          this.evict();
           this.notify();
         })
         .catch(() => this.fail())
@@ -103,10 +104,10 @@ export class FrameStore {
     }
   }
 
-  private evict(wanted: ReadonlySet<string>): void {
+  private evict(): void {
     for (const [key, bitmap] of this.bitmaps) {
       if (this.bitmaps.size <= BITMAP_LIMIT) return;
-      if (wanted.has(key)) continue;
+      if (this.wanted.has(key)) continue;
       bitmap.close();
       this.bitmaps.delete(key);
     }

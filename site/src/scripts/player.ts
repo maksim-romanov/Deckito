@@ -1,6 +1,7 @@
 import { ComparePlayer, type PlayerElements } from "../core/compare-player";
 import { measureRefreshRate } from "../core/refresh-rate";
 import { Scene } from "../core/scene";
+import { announceScene } from "../core/scene-events";
 import type { SceneCatalog, SceneData, SceneSummary } from "../core/types";
 
 const FULL_SPEED_RATE = 85;
@@ -59,6 +60,7 @@ function start(): void {
         cache.set(entry.id, scene);
       }
       player.setScene(scene);
+      announceScene(scene);
     } catch {
       player.showStatus("Could not load this scene.", true);
     }

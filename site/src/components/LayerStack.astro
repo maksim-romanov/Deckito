@@ -1,0 +1,38 @@
+---
+---
+<section id="layers" class="layers" aria-labelledby="layers-headline">
+  <p class="eyebrow">How one generated frame is built</p>
+  <h2 id="layers-headline">Two new frames between every pair.</h2>
+  <p class="lede">
+    Between real frame A and real frame B Deckito makes a frame a third of the way and another two thirds of the way.
+    Both are built the same way, from the layers below. Pick a layer, drag the stack to turn it.
+  </p>
+
+  <div class="layers-body">
+    <div id="stack-stage" class="stack-stage">
+      <canvas id="stack-canvas" aria-hidden="true"></canvas>
+      <p id="stack-status" class="status" role="status" hidden>Loading layers…</p>
+      <label class="spread">
+        <span>Spread</span>
+        <input id="explode" type="range" min="0" max="1" step="0.01" value="1" />
+      </label>
+    </div>
+
+    <div class="layers-side">
+      <div class="segmented" role="group" aria-label="Which generated frame">
+        <button type="button" data-slot="1" aria-pressed="true">Frame at 1/3</button>
+        <button type="button" data-slot="2" aria-pressed="false">Frame at 2/3</button>
+      </div>
+      <ol id="layer-list" class="layer-list" aria-label="Layers, bottom of the stack first"></ol>
+      <div class="inspector" aria-live="polite">
+        <img id="layer-preview" width="480" height="300" alt="" decoding="async" hidden />
+        <h3 id="layer-title"></h3>
+        <p id="layer-text"></p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<script>
+  import "../scripts/stack";
+</script>
