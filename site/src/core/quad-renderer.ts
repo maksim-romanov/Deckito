@@ -124,7 +124,7 @@ export class QuadRenderer {
   }
 
   static create(canvas: HTMLCanvasElement): QuadRenderer | null {
-    const gl = canvas.getContext("webgl2", { alpha: true, antialias: true, premultipliedAlpha: true });
+    const gl = canvas.getContext("webgl2", { alpha: true, antialias: false, premultipliedAlpha: true });
     return gl ? new QuadRenderer(gl) : null;
   }
 

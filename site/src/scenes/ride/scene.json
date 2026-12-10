@@ -1,6 +1,7 @@
 {
  "id": "ride",
  "title": "On horseback",
+ "short": "Ride",
  "order": 2,
  "caption": "Fast sideways motion at full gallop.",
  "fps": 30,

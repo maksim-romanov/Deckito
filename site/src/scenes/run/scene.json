@@ -1,6 +1,7 @@
 {
  "id": "run",
  "title": "On foot",
+ "short": "Foot",
  "order": 1,
  "caption": "A rider and a walker cross the street.",
  "fps": 30,

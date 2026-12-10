@@ -19,6 +19,7 @@ export class FrameStore {
   private wanted: ReadonlySet<string> = new Set();
   private active = 0;
   private closed = false;
+  private readonly abort = new AbortController();
 
   constructor(private readonly scene: Scene) {}
 
@@ -84,6 +85,7 @@ export class FrameStore {
 
   close(): void {
     this.closed = true;
+    this.abort.abort();
     this.queue.length = 0;
     for (const bitmap of this.bitmaps.values()) bitmap.close();
     this.bitmaps.clear();
@@ -104,12 +106,12 @@ export class FrameStore {
 
   private async download(key: string): Promise<void> {
     try {
-      const response = await fetch(this.scene.url(key));
+      const response = await fetch(this.scene.url(key), { signal: this.abort.signal });
       if (!response.ok) throw new Error(String(response.status));
       this.blobs.set(key, await response.blob());
       this.notify();
     } catch {
-      this.fail();
+      if (!this.closed) this.fail();
     }
   }
 

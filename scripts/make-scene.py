@@ -140,6 +140,7 @@ def main():
     parser.add_argument("--count", type=int, default=31)
     parser.add_argument("--name", required=True)
     parser.add_argument("--title")
+    parser.add_argument("--short", help="short title for narrow screens, defaults to --title")
     parser.add_argument("--caption", default="")
     parser.add_argument("--order", type=int, default=100, help="position in the scene list")
     parser.add_argument("--featured", type=int, help="pair index whose layers are written (default: the middle one)")
@@ -161,6 +162,7 @@ def main():
     manifest = {
         "id": arguments.name,
         "title": arguments.title,
+        "short": arguments.short or arguments.title,
         "order": arguments.order,
         "caption": arguments.caption,
         "fps": 30,

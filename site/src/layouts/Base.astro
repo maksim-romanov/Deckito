@@ -1,12 +1,9 @@
 ---
-import "@fontsource-variable/inter";
-import "@fontsource-variable/jetbrains-mono";
 import "../styles/base.css";
 import "../styles/shell.css";
 import "../styles/compare.css";
 import "../styles/layers.css";
-import DotNav from "../components/DotNav.astro";
-import SceneSwitch from "../components/SceneSwitch.astro";
+import Dock from "../components/Dock.astro";
 import type { SceneCatalog } from "../core/types";
 
 interface Props {
@@ -30,12 +27,7 @@ const { title, description, catalog, screens } = Astro.props;
   </head>
   <body>
     <a class="skip" href="#compare">Skip to the comparison</a>
-    <header class="top">
-      <a class="brand" href={`${catalog.base}/`}>Deckito</a>
-      <a class="source" href="https://github.com/maksim-romanov/Deckito">GitHub</a>
-    </header>
-    <SceneSwitch scenes={catalog.scenes} firstId={catalog.firstId} />
-    <DotNav screens={screens} />
+    <Dock base={catalog.base} scenes={catalog.scenes} firstId={catalog.firstId} screens={screens} />
     <main><slot /></main>
     <script id="catalog" type="application/json" is:inline set:html={JSON.stringify(catalog)} />
     <script>

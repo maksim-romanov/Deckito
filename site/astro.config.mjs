@@ -6,4 +6,5 @@ export default defineConfig({
   output: "static",
   compressHTML: true,
   build: { inlineStylesheets: "always" },
+  vite: { build: { assetsInlineLimit: 0 } },
 });

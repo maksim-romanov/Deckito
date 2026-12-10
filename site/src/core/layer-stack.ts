@@ -27,6 +27,7 @@ const BUILD_STAGGER_MS = 95;
 const BUILD_DURATION_MS = 620;
 const DIMMED_ALPHA = 0.22;
 const MAX_PIXEL_RATIO = 1.5;
+const UPLOADS_PER_FRAME = 2;
 const SATURATION = 0.85;
 const LIGHTNESS = 0.62;
 
@@ -63,6 +64,9 @@ export class LayerStack {
   private target = { yaw: REST_YAW, pitch: REST_PITCH, cardYaw: 0, cardPitch: 0 };
   private poses: LayerPose[] = [];
   private visible = false;
+  private near = false;
+  private uploadScheduled = false;
+  private readonly uploadQueue: { id: string; bitmap: ImageBitmap }[] = [];
   private built = false;
   private needsLoad = true;
   private shownChip = "";
@@ -114,15 +118,30 @@ export class LayerStack {
     this.loadToken += 1;
     this.renderer?.clearImages();
     this.needsLoad = true;
+    for (const queued of this.uploadQueue) queued.bitmap.close();
+    this.uploadQueue.length = 0;
     this.refreshFlat();
-    if (this.visible) this.startLoading();
+    if (this.near) this.startLoading();
     this.requestFrame();
   }
 
   private startLoading(): void {
     this.needsLoad = false;
     void this.loadImages();
-    if (!this.built) this.rebuild();
+  }
+
+  private scheduleUploads(): void {
+    if (this.uploadScheduled) return;
+    this.uploadScheduled = true;
+    requestAnimationFrame(() => {
+      this.uploadScheduled = false;
+      for (let count = 0; count < UPLOADS_PER_FRAME; count += 1) {
+        const next = this.uploadQueue.shift();
+        if (next) this.renderer?.setImage(next.id, next.bitmap);
+      }
+      this.requestFrame();
+      if (this.uploadQueue.length > 0) this.scheduleUploads();
+    });
   }
 
   rebuild(): void {
@@ -228,8 +247,8 @@ export class LayerStack {
   }
 
   private async loadImages(): Promise<void> {
-    const { scene, renderer } = this;
-    if (!scene || !renderer) return;
+    const { scene } = this;
+    if (!scene || !this.renderer) return;
     const token = this.loadToken;
     const jobs = ([1, 2] as const).flatMap((slot) =>
       LAYER_DEFS.filter((layer) => layer.perSlot || slot === 1).map((layer) => ({ layer, slot })),
@@ -247,8 +266,8 @@ export class LayerStack {
             bitmap.close();
             return;
           }
-          renderer.setImage(textureId(layer, slot), bitmap);
-          this.requestFrame();
+          this.uploadQueue.push({ id: textureId(layer, slot), bitmap });
+          this.scheduleUploads();
         } catch {
           failed = true;
         }
@@ -307,9 +326,16 @@ export class LayerStack {
     });
     new IntersectionObserver(
       ([entry]) => {
+        this.near = entry?.isIntersecting ?? false;
+        if (this.near && this.needsLoad && this.scene) this.startLoading();
+      },
+      { rootMargin: "100% 0px 100% 0px" },
+    ).observe(this.root);
+    new IntersectionObserver(
+      ([entry]) => {
         this.visible = entry?.isIntersecting ?? false;
         if (!this.visible) return;
-        if (this.needsLoad && this.scene) this.startLoading();
+        if (!this.built) this.rebuild();
         this.requestFrame();
       },
       { threshold: 0.3 },

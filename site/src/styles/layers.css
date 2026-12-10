@@ -7,7 +7,12 @@
   background: radial-gradient(90% 80% at 55% 45%, #14171c 0%, var(--bg) 100%);
 }
 
-.stack-stage canvas {
+.stack-view {
+  position: absolute;
+  inset: 0;
+}
+
+.stack-view canvas {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -16,7 +21,7 @@
   touch-action: pan-y;
 }
 
-.stack-stage[data-pulled="true"] canvas {
+.stack-stage[data-pulled="true"] .stack-view canvas {
   cursor: pointer;
 }
 
@@ -29,12 +34,15 @@
   border-radius: 14px;
 }
 
-.head-actions {
+.stack-tools {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 4;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
-  margin-top: 12px;
+  gap: 8px;
 }
 
 .layer-list {
@@ -168,43 +176,54 @@
 
 @media (max-width: 760px) {
   .stack-stage {
-    min-height: 600px;
+    display: grid;
+    grid-template-rows: auto auto minmax(280px, 1fr) auto;
+    min-height: 560px;
     border-radius: 14px;
   }
 
-  .stack-stage canvas {
-    inset: 44px 0 176px;
-    width: 100%;
-    height: calc(100% - 220px);
-  }
-
-  .layer-list {
-    top: 8px;
-    left: 8px;
-    right: 8px;
-    display: flex;
-    flex-wrap: wrap;
+  .stack-tools,
+  .layer-list,
+  .layer-info {
+    position: static;
     transform: none;
   }
 
+  .stack-tools {
+    grid-row: 1;
+    padding: 10px 10px 0;
+  }
+
+  .layer-list {
+    grid-row: 2;
+    display: flex;
+    gap: 0;
+    padding: 4px 6px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .stack-view {
+    position: relative;
+    grid-row: 3;
+    inset: auto;
+  }
+
+  .layer-info {
+    grid-row: 4;
+    width: auto;
+    padding: 4px 14px 14px;
+  }
+
   .layer-button {
-    padding: 3px;
+    flex: none;
+    justify-content: center;
+    min-width: 34px;
+    min-height: 44px;
+    padding: 0;
   }
 
   .layer-name {
     display: none;
-  }
-
-  .layer-info {
-    right: 10px;
-    left: 10px;
-    bottom: 8px;
-    width: auto;
-    padding: 10px 12px;
-  }
-
-  .put-back {
-    top: 46px;
-    right: 10px;
   }
 }

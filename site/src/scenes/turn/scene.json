@@ -1,6 +1,7 @@
 {
  "id": "turn",
  "title": "Camera turn",
+ "short": "Turn",
  "order": 3,
  "caption": "The hardest case: the whole view moves at once.",
  "fps": 30,

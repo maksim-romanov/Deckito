@@ -4,7 +4,7 @@
 
 .stage {
   position: relative;
-  width: min(100%, max(320px, calc((100dvh - var(--chrome)) * 1.6)));
+  width: min(100%, calc((100dvh - var(--chrome)) * 1.6));
   aspect-ratio: 16 / 10;
   margin: 0 auto;
   overflow: hidden;
@@ -445,32 +445,15 @@
   outline: 2px solid var(--real);
 }
 
-.cue {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: auto auto 0;
-  padding: 2px 12px 0;
-  border: 0;
-  background: transparent;
-  color: var(--soft);
-  font-size: 12.5px;
-  cursor: pointer;
-}
-
-.cue svg {
-  width: 14px;
-  height: 14px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+@media (max-height: 520px) {
+  .compare {
+    --chrome: 120px;
+  }
 }
 
 @media (max-width: 760px) {
   .compare {
-    --chrome: 0px;
+    --chrome: 330px;
   }
 
   .stage {
@@ -478,9 +461,25 @@
     border-radius: 14px;
   }
 
+  .chip b {
+    display: none;
+  }
+
+  .chip {
+    padding: 5px 9px;
+  }
+
+  .chip span {
+    font-size: 12px;
+  }
+
   .controls {
-    flex-wrap: wrap;
-    max-width: calc(100% - 20px);
+    bottom: 8px;
+    max-width: calc(100% - 16px);
+  }
+
+  .controls-left {
+    left: 8px;
   }
 
   .controls-right,
@@ -494,5 +493,21 @@
 
   .hint {
     display: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .controls button,
+  .icon-button,
+  .stage-tools button,
+  .timeline-zoom button {
+    min-width: 40px;
+    min-height: 40px;
+  }
+
+  .grip::after {
+    content: "";
+    position: absolute;
+    inset: -16px;
   }
 }

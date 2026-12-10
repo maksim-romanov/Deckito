@@ -4,10 +4,11 @@ export const QUAD_WIDTH = 1.6;
 export const QUAD_HEIGHT = 1;
 export const GLOW_MARGIN = 0.26;
 const LAYER_GAP = 0.5;
-const CAMERA_DISTANCE = 6.6;
+const CAMERA_DISTANCE = 6.3;
+const LIST_CLEARANCE = 0.6;
 const FIELD_OF_VIEW = (30 * Math.PI) / 180;
 const TAN_HALF_FIELD = Math.tan(FIELD_OF_VIEW / 2);
-const DESIGN_ASPECT = 2;
+const DESIGN_ASPECT = 1.7;
 const GROUP_SHIFT = 1.9;
 const PULL_DEPTH = 5.6;
 
@@ -48,15 +49,16 @@ export function viewMatrix(view: Pick<View, "yaw" | "pitch">): Mat4 {
   return multiply(translation(0, 0, -CAMERA_DISTANCE), multiply(rotationX(view.pitch), rotationY(view.yaw)));
 }
 
+const widening = (aspect: number): number => Math.max(1, (aspect < 1.1 ? 1 : DESIGN_ASPECT) / aspect);
+
 export function projection(aspect: number): Mat4 {
-  const widening = Math.max(1, DESIGN_ASPECT / aspect);
-  const fieldOfView = 2 * Math.atan(TAN_HALF_FIELD * widening);
+  const fieldOfView = 2 * Math.atan(TAN_HALF_FIELD * widening(aspect));
   return perspective(fieldOfView, aspect, 0.1, 40);
 }
 
 /** Where a pulled-out card sits in front of the camera, and how big it is. */
 export function pulledPlacement(aspect: number): { x: number; y: number; scale: number } {
-  const halfHeight = TAN_HALF_FIELD * PULL_DEPTH * Math.max(1, DESIGN_ASPECT / aspect);
+  const halfHeight = TAN_HALF_FIELD * PULL_DEPTH * widening(aspect);
   const halfWidth = halfHeight * aspect;
   const wide = aspect >= 1.5;
   const widthFit = ((wide ? 0.5 : 0.86) * 2 * halfWidth) / QUAD_WIDTH;
@@ -96,7 +98,7 @@ export function poseLayer(
   const { placement } = context;
   const yaw = lerp(view.yaw, state.cardYaw, pull);
   const pitch = lerp(view.pitch, state.cardPitch, pull);
-  const x = lerp(stacked[0], placement.x, pull);
+  const x = lerp(stacked[0] + (aspect >= 1.1 ? LIST_CLEARANCE : 0), placement.x, pull);
   const y = lerp(stacked[1], placement.y, pull);
   const z = lerp(stacked[2], -PULL_DEPTH, pull);
   const scale = lerp(1, placement.scale, pull);

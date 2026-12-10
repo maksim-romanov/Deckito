@@ -3,6 +3,7 @@ import type { SceneCatalog, SceneData, SceneSummary } from "../core/types";
 interface SceneManifest {
   id: string;
   title: string;
+  short: string;
   order: number;
   caption: string;
   real: string[];
@@ -26,7 +27,7 @@ function resolver(id: string): (file: string) => string {
 export function sceneSummaries(): SceneSummary[] {
   return Object.values(manifests)
     .sort((first, second) => first.order - second.order || first.id.localeCompare(second.id))
-    .map(({ id, title }) => ({ id, title }));
+    .map(({ id, title, short }) => ({ id, title, short }));
 }
 
 export function sceneData(id: string): SceneData {
@@ -37,6 +38,7 @@ export function sceneData(id: string): SceneData {
   return {
     id,
     title: manifest.title,
+    short: manifest.short,
     caption: manifest.caption,
     real: manifest.real.map(url),
     generated: urls(manifest.generated),

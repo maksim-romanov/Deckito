@@ -50,6 +50,7 @@ export class ComparePlayer {
   private frameRequest = 0;
   private lastTimestamp = 0;
   private readonly reducedMotion = prefersReducedMotion();
+  private readonly thrifty = this.reducedMotion || navigator.connection?.saveData === true;
 
   constructor(private readonly root: HTMLElement) {
     this.stage = required(root, "[data-stage]");
@@ -92,7 +93,7 @@ export class ComparePlayer {
     this.showStatus("Loading frames…");
     this.setPlayingState(false);
     this.stopStoreListener = store.onChange(() => this.onStoreChange());
-    store.fetchInOrder(scene.allKeysInPlayOrder());
+    store.fetchInOrder(this.thrifty ? scene.keysFrom(0, LOOK_AHEAD_TICKS) : scene.allKeysInPlayOrder());
   }
 
   showStatus(message: string, isError = false): void {
@@ -232,7 +233,9 @@ export class ComparePlayer {
     this.paint();
     if (clock.tick !== this.wantedTick) {
       this.wantedTick = clock.tick;
-      store.want(scene.keysFrom(clock.tick, LOOK_AHEAD_TICKS));
+      const ahead = scene.keysFrom(clock.tick, LOOK_AHEAD_TICKS);
+      if (this.thrifty) store.fetchInOrder(ahead);
+      store.want(ahead);
     }
     if (clock.playing && this.visible) this.requestFrame();
     else this.lastTimestamp = 0;

@@ -1,6 +1,7 @@
 export interface SceneSummary {
   id: string;
   title: string;
+  short: string;
 }
 
 export interface SceneThumbs {

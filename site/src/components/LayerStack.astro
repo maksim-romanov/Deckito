@@ -2,37 +2,36 @@
 ---
 <section id="layers" class="screen layers" aria-labelledby="layers-headline">
   <div class="screen-inner">
-    <header class="screen-head">
-      <h2 id="layers-headline" class="visually-hidden">One generated frame, ten layers</h2>
-      <div class="head-actions">
+    <h2 id="layers-headline" class="visually-hidden">One generated frame, ten layers</h2>
+    <div class="stack-stage" data-stack-stage data-pulled="false">
+      <div class="stack-view">
+        <canvas aria-hidden="true"></canvas>
+        <img class="flat" data-flat alt="" hidden width="960" height="600" decoding="async" />
+        <div class="badges" data-badges aria-hidden="true"></div>
+        <p class="chip chip-layer" data-chip hidden></p>
+        <button class="pill pill-accent put-back" type="button" data-put-back hidden>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3.5l9 9m0-9l-9 9" /></svg>
+          Put it back <kbd>Esc</kbd>
+        </button>
+        <p class="status" data-status role="status" hidden>Loading layers…</p>
+      </div>
+      <div class="stack-tools">
         <button class="pill" type="button" data-rebuild>
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.8-3.8M13 2.5v3h-3" /></svg>
           Build again
         </button>
         <div class="segmented" role="group" aria-label="Which generated frame">
-          <button type="button" data-slot="1" aria-pressed="true">Frame at 1/3</button>
-          <button type="button" data-slot="2" aria-pressed="false">Frame at 2/3</button>
+          <button type="button" data-slot="1" aria-pressed="true">1/3</button>
+          <button type="button" data-slot="2" aria-pressed="false">2/3</button>
         </div>
       </div>
-    </header>
-
-    <div class="stack-stage" data-stack-stage data-pulled="false">
-      <canvas aria-hidden="true"></canvas>
-      <img class="flat" data-flat alt="" hidden width="960" height="600" decoding="async" />
-      <div class="badges" data-badges aria-hidden="true"></div>
-      <p class="chip chip-layer" data-chip hidden></p>
       <ol class="layer-list" data-list aria-label="Layers, bottom of the stack first"></ol>
-      <button class="pill pill-accent put-back" type="button" data-put-back hidden>
-        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3.5l9 9m0-9l-9 9" /></svg>
-        Put it back <kbd>Esc</kbd>
-      </button>
       <div class="layer-info">
         <p class="eyebrow layer-eyebrow" data-info-eyebrow></p>
         <h3 data-info-title></h3>
         <p data-info-text></p>
         <p class="hint-accent" data-info-hint hidden>Drag to turn · Esc to put back</p>
       </div>
-      <p class="status" data-status role="status" hidden>Loading layers…</p>
       <p class="visually-hidden" data-announce aria-live="polite"></p>
     </div>
 
