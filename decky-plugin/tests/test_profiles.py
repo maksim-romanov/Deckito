@@ -66,3 +66,90 @@ def test_overlay_flag_is_a_boolean_key(tmp_path):
     assert profiles.read_profile(str(path))["overlay"] == "true"
     with pytest.raises(ValueError):
         profiles.write_value(str(path), "overlay", "yes")
+
+
+ARGUMENTS = "DISABLE_GAMESCOPE_WSI=1 DECKFG_ENABLE=1"
+
+
+@pytest.mark.parametrize(
+    "before,after",
+    [
+        ("", f"{ARGUMENTS} %command%"),
+        ("%command%", f"{ARGUMENTS} %command%"),
+        ("PROTON_NO_NTSYNC=1 %command%", f"{ARGUMENTS} PROTON_NO_NTSYNC=1 %command%"),
+        ("mako-run %command%", f"{ARGUMENTS} mako-run %command%"),
+        ("-windowed", f"{ARGUMENTS} %command% -windowed"),
+        ('NAME="two  spaces" %command% -x', f'{ARGUMENTS} NAME="two  spaces" %command% -x'),
+        ("DISABLE_GAMESCOPE_WSI=1 %command%", f"DECKFG_ENABLE=1 DISABLE_GAMESCOPE_WSI=1 %command%"),
+    ],
+)
+def test_adding_keeps_everything_else(before, after):
+    assert profiles.set_launch_option(before, True) == after
+    assert profiles.launch_option_enabled(after)
+
+
+@pytest.mark.parametrize(
+    "before,after",
+    [
+        (f"{ARGUMENTS} %command%", ""),
+        (f"{ARGUMENTS} PROTON_NO_NTSYNC=1 %command%", "PROTON_NO_NTSYNC=1 %command%"),
+        (f"{ARGUMENTS} mako-run %command%", "mako-run %command%"),
+        (f"{ARGUMENTS} %command% -windowed", "-windowed"),
+        (f'{ARGUMENTS} NAME="two  spaces" %command%', 'NAME="two  spaces" %command%'),
+        ("mako-run %command%", "mako-run %command%"),
+        ("-windowed", "-windowed"),
+    ],
+)
+def test_removing_keeps_everything_else(before, after):
+    assert profiles.set_launch_option(before, False) == after
+    assert not profiles.launch_option_enabled(after)
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        "FOO=1 %command% && echo done",
+        "(FOO=1 %command%)",
+        "$(whoami) %command%",
+        '"unbalanced %command%',
+        "%command% %command%",
+        '"%command%"',
+        "-name 'two words'",
+    ],
+)
+def test_complex_options_are_left_alone(options):
+    assert profiles.set_launch_option(options, True) is None
+    assert profiles.set_launch_option(options, False) is None
+    assert profiles.analyze_launch_option(options)["editable"] is False
+
+
+def test_adding_twice_and_round_trip():
+    once = profiles.set_launch_option("PROTON_LOG=1 %command%", True)
+    assert profiles.set_launch_option(once, True) == once
+    assert profiles.set_launch_option(once, False) == "PROTON_LOG=1 %command%"
+
+
+def test_marker_after_command_does_not_count_as_enabled():
+    assert not profiles.launch_option_enabled("%command% DECKFG_ENABLE=1")
+
+
+def test_environment_words_stay_before_command_when_there_is_no_command():
+    assert profiles.set_launch_option("PROTON_NO_NTSYNC=1", True) == "PROTON_NO_NTSYNC=1 DISABLE_GAMESCOPE_WSI=1 DECKFG_ENABLE=1 %command%"
+
+
+def test_existing_environment_word_is_not_duplicated():
+    assert (
+        profiles.set_launch_option("PROTON_NO_NTSYNC=1 DISABLE_GAMESCOPE_WSI=1", True)
+        == "PROTON_NO_NTSYNC=1 DISABLE_GAMESCOPE_WSI=1 DECKFG_ENABLE=1 %command%"
+    )
+
+
+def test_plain_game_arguments_go_after_command_and_environment_words_before():
+    assert (
+        profiles.set_launch_option("FOO=1 -windowed -fullscreen", True)
+        == "FOO=1 DISABLE_GAMESCOPE_WSI=1 DECKFG_ENABLE=1 %command% -windowed -fullscreen"
+    )
+
+
+def test_removing_keeps_other_environment_words():
+    assert profiles.set_launch_option("PROTON_NO_NTSYNC=1 DISABLE_GAMESCOPE_WSI=1 DECKFG_ENABLE=1 %command%", False) == "PROTON_NO_NTSYNC=1 %command%"

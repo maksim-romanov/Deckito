@@ -32,6 +32,12 @@ class Plugin:
             raise RuntimeError("no supported game is running")
         profiles.write_value(session["profile"], "overlay", "true" if visible else "false")
 
+    async def analyze_launch_option(self, options: str) -> dict:
+        return profiles.analyze_launch_option(options)
+
+    async def change_launch_option(self, options: str, enabled: bool) -> str | None:
+        return profiles.set_launch_option(options, enabled)
+
     async def _main(self):
         decky.logger.info("Frame Gen Control loaded")
 

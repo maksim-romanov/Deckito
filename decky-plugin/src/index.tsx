@@ -1,7 +1,8 @@
-import { PanelSection, PanelSectionRow, ToggleField, staticClasses } from "@decky/ui";
+import { ButtonItem, PanelSection, PanelSectionRow, ToggleField, showModal, staticClasses } from "@decky/ui";
 import { callable, definePlugin } from "@decky/api";
 import { useEffect, useState } from "react";
 import { FaFilm } from "react-icons/fa";
+import { LaunchOptionModal } from "./LaunchOptionModal";
 
 interface State {
   state: "supported" | "unsupported" | "idle";
@@ -15,6 +16,22 @@ interface State {
 const getState = callable<[], State>("get_state");
 const setEnabled = callable<[enabled: boolean], void>("set_enabled");
 const setOverlay = callable<[visible: boolean], void>("set_overlay");
+
+const LaunchOption = function () {
+  return (
+    <PanelSection title="Launch option">
+      <PanelSectionRow>
+        <ButtonItem
+          layout="below"
+          description="Adds or removes the deck-framegen argument for a game. Applies on the next launch."
+          onClick={() => showModal(<LaunchOptionModal />)}
+        >
+          Add launch option
+        </ButtonItem>
+      </PanelSectionRow>
+    </PanelSection>
+  );
+};
 
 const Content = function () {
   const [state, setState] = useState<State | null>(null);
@@ -36,13 +53,24 @@ const Content = function () {
   if (!state) return <PanelSection title="Frame generation">Loading…</PanelSection>;
 
   if (state.state === "idle") {
-    return <PanelSection title="Frame generation">No game is running.</PanelSection>;
+    return (
+      <>
+        <PanelSection title="Frame generation">No game is running.</PanelSection>
+        <LaunchOption />
+      </>
+    );
   }
   if (state.state === "unsupported") {
-    return <PanelSection title="Frame generation">{state.game} is not supported.</PanelSection>;
+    return (
+      <>
+        <PanelSection title="Frame generation">{state.game} is not supported.</PanelSection>
+        <LaunchOption />
+      </>
+    );
   }
 
   return (
+    <>
     <PanelSection title={state.game ?? "Frame generation"}>
       <PanelSectionRow>
         <ToggleField
@@ -72,6 +100,8 @@ const Content = function () {
         </div>
       </PanelSectionRow>
     </PanelSection>
+    <LaunchOption />
+    </>
   );
 };
 
