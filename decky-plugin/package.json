@@ -1,6 +1,6 @@
 {
   "name": "deck-framegen-control",
-  "version": "0.1.0",
+  "version": "0.1.0-alpha.1",
   "description": "Decky panel for the deck-framegen Vulkan layer",
   "type": "module",
   "scripts": {

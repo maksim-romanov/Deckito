@@ -69,7 +69,7 @@ impl Default for Profile {
             real_delay_micros: 0,
             min_present_gap_micros: 0,
             synthetic_gap_micros: 0,
-            acquire_wait_micros: 4000,
+            acquire_wait_micros: 12000,
         }
     }
 }
