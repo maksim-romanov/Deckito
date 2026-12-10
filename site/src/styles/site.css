@@ -100,6 +100,7 @@ h1 {
   position: absolute;
   inset: 0;
   width: 100%;
+  max-width: 560px;
   height: 100%;
   object-fit: cover;
 }
@@ -250,11 +251,15 @@ h1 {
 .strip {
   display: flex;
   gap: 4px;
+  width: 100%;
+  max-width: 560px;
 }
 
 .cell {
-  min-width: 52px;
-  padding: 6px 8px;
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 6px 2px;
+  white-space: nowrap;
   border-radius: 8px;
   background: var(--panel);
   box-shadow: inset 0 0 0 1px var(--hair);

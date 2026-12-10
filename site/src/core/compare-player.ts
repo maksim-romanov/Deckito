@@ -12,6 +12,7 @@ const SLOW_SPEED = 0.25;
 const INTRO_SWEEP_MS = 2600;
 const KEYBOARD_STEP = 0.02;
 const ANNOUNCE_DELAY_MS = 250;
+const MIN_LABEL_ROOM = 110;
 
 export type LeftMode = "original" | "blend";
 
@@ -178,6 +179,7 @@ export class ComparePlayer {
     this.split = Math.min(1, Math.max(0, value));
     this.elements.divider.style.setProperty("--split", `${this.split * 100}%`);
     this.elements.stage.style.setProperty("--split", `${this.split * 100}%`);
+    this.elements.leftLabel.hidden = this.split * this.elements.stage.clientWidth < MIN_LABEL_ROOM;
     window.clearTimeout(this.announceTimer);
     this.announceTimer = window.setTimeout(() => {
       this.elements.divider.setAttribute("aria-valuenow", String(Math.round(this.split * 100)));
