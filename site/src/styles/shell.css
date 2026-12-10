@@ -3,7 +3,7 @@ html {
   scroll-snap-type: y proximity;
 }
 
-@media (min-width: 900px) and (min-height: 620px) {
+@media (min-width: 900px) and (min-height: 740px) {
   html {
     scroll-snap-type: y mandatory;
   }
@@ -109,7 +109,7 @@ html {
   height: 10px;
   margin: auto;
   border-radius: 50%;
-  background: #4a4f58;
+  background: #6b717c;
   transition:
     background 0.2s,
     transform 0.2s;
@@ -141,6 +141,12 @@ html {
   margin-bottom: 10px;
 }
 
+@media (max-width: 1180px) {
+  .dot-nav {
+    right: 4px;
+  }
+}
+
 @media (max-width: 760px) {
   .top {
     left: 14px;
@@ -151,7 +157,7 @@ html {
     top: 40px;
     right: 12px;
     left: 12px;
-    padding-left: 12px;
+    padding: 8px 12px;
     overflow-x: auto;
     scrollbar-width: none;
   }

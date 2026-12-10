@@ -1,7 +1,5 @@
 import { all, prefersReducedMotion } from "./dom";
 
-const IN_VIEW_RATIO = 0.55;
-
 /** Keeps the dots on the right edge in step with the screen in view, and scrolls to a screen on request. */
 export function bindScreenNavigation(): void {
   const dots = all<HTMLElement>(document, "nav [data-goto]");
@@ -19,7 +17,7 @@ export function bindScreenNavigation(): void {
         for (const dot of dots) dot.setAttribute("aria-current", String(dot.dataset["goto"] === entry.target.id));
       }
     },
-    { threshold: IN_VIEW_RATIO },
+    { rootMargin: "-45% 0px -45% 0px" },
   );
   for (const screen of all<HTMLElement>(document, ".screen")) observer.observe(screen);
 }

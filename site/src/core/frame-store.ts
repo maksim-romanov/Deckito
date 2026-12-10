@@ -67,6 +67,15 @@ export class FrameStore {
     return keys.every((key) => this.bitmaps.has(key));
   }
 
+  /** Puts these frames at the front of the download queue, for a jump to somewhere not loaded yet. */
+  prioritize(keys: readonly string[]): void {
+    const missing = keys.filter((key) => !this.blobs.has(key));
+    const rest = this.queue.filter((key) => !missing.includes(key));
+    this.queue.length = 0;
+    this.queue.push(...missing, ...rest);
+    this.pump();
+  }
+
   retry(): void {
     this.failed = false;
     this.fetchInOrder(this.scene.allKeysInPlayOrder());

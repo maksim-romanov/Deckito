@@ -32,6 +32,7 @@ export class Filmstrip {
   private pressed: { x: number; scroll: number; moved: boolean } | null = null;
   private scrubbing = false;
   private lastPosition = 0;
+  private announcedTick = -1;
 
   constructor(
     private readonly root: HTMLElement,
@@ -58,6 +59,7 @@ export class Filmstrip {
     required(this.root, "[data-deckito-count]").textContent = `${scene.shownCount} frames`;
     this.seeker.setAttribute("aria-valuemax", String(scene.tickCount - 1));
     this.scroller.scrollLeft = 0;
+    this.announcedTick = -1;
     this.layout();
   }
 
@@ -65,7 +67,12 @@ export class Filmstrip {
   update(position: number, playing: boolean): void {
     this.lastPosition = position;
     this.movePlayhead();
-    this.seeker.setAttribute("aria-valuenow", String(Math.floor(position)));
+    const tick = Math.floor(position);
+    if (tick !== this.announcedTick) {
+      this.announcedTick = tick;
+      this.seeker.setAttribute("aria-valuenow", String(tick));
+      this.seeker.setAttribute("aria-valuetext", this.describeTick(tick));
+    }
     if (playing && !this.scrubbing && performance.now() > this.followPausedUntil) {
       this.scroller.scrollLeft = scrollToFollow(
         this.scroller.scrollLeft,
@@ -73,6 +80,12 @@ export class Filmstrip {
         position * this.tickWidth,
       );
     }
+  }
+
+  private describeTick(tick: number): string {
+    const slot = tick % SHOWN_PER_REAL;
+    const frame = slot === 0 ? `real frame ${tick / SHOWN_PER_REAL}` : `generated ${slot}/${SHOWN_PER_REAL}`;
+    return `${frame}, step ${tick + 1} of ${this.scene?.tickCount ?? 0}`;
   }
 
   private movePlayhead(): void {

@@ -38,6 +38,57 @@ void main() {
   outColour = vec4(premultiplied, alpha) * uAlpha;
 }`;
 
+const RELIEF_MIN_AMOUNT = 0.02;
+const GRID_WIDTH = 160;
+const GRID_HEIGHT = 100;
+
+const RELIEF_VERTEX_SOURCE = `#version 300 es
+uniform mat4 uMvp;
+uniform vec2 uSize;
+uniform float uRelief;
+uniform sampler2D uDepth;
+out vec2 vUv;
+out vec3 vPosition;
+const ivec2 corners[6] = ivec2[6](ivec2(0, 0), ivec2(1, 0), ivec2(0, 1), ivec2(1, 0), ivec2(1, 1), ivec2(0, 1));
+void main() {
+  int cell = gl_VertexID / 6;
+  ivec2 corner = corners[gl_VertexID % 6] + ivec2(cell % ${GRID_WIDTH}, cell / ${GRID_WIDTH});
+  vUv = vec2(corner) / vec2(${GRID_WIDTH}.0, ${GRID_HEIGHT}.0);
+  float nearness = textureLod(uDepth, vUv, 0.0).r;
+  vPosition = vec3((vUv.x - 0.5) * uSize.x, (0.5 - vUv.y) * uSize.y, (nearness - 0.5) * uRelief);
+  gl_Position = uMvp * vec4(vPosition, 1.0);
+}`;
+
+const RELIEF_FRAGMENT_SOURCE = `#version 300 es
+precision highp float;
+uniform sampler2D uDepth;
+uniform sampler2D uAlbedo;
+uniform vec2 uSize;
+uniform vec3 uTint;
+in vec2 vUv;
+in vec3 vPosition;
+out vec4 outColour;
+void main() {
+  const float radius = 0.07;
+  vec2 offset = abs(vPosition.xy) - (uSize * 0.5 - radius);
+  float distance = length(max(offset, 0.0)) + min(max(offset.x, offset.y), 0.0) - radius;
+  if (distance > 0.0) discard;
+  vec3 normal = normalize(cross(dFdx(vPosition), dFdy(vPosition)));
+  float light = 0.55 + 0.45 * max(dot(normal, normalize(vec3(-0.35, 0.5, 0.8))), 0.0);
+  float nearness = texture(uDepth, vUv).r;
+  vec3 albedo = texture(uAlbedo, vUv).rgb;
+  vec3 colour = mix(albedo, uTint * (0.35 + 0.65 * nearness), 0.4) * light;
+  outColour = vec4(colour, 1.0);
+}`;
+
+/** Lifts a layer out of its plane by its own depth map, so turning the card shows the scene's relief. */
+export interface ReliefDraw {
+  albedoId: string;
+  amount: number;
+  depth: number;
+  tint: readonly [number, number, number];
+}
+
 export interface QuadDraw {
   textureId: string;
   mvp: Mat4;
@@ -45,6 +96,7 @@ export interface QuadDraw {
   border: readonly [number, number, number];
   borderMix: number;
   glow: number;
+  relief?: ReliefDraw;
 }
 
 function compile(gl: WebGL2RenderingContext, type: number, source: string): WebGLShader {
@@ -61,8 +113,9 @@ function compile(gl: WebGL2RenderingContext, type: number, source: string): WebG
 /** Draws textured, rounded, bordered rectangles with alpha. It needs no vertex buffer. */
 export class QuadRenderer {
   private program: WebGLProgram | null = null;
+  private reliefProgram: WebGLProgram | null = null;
   private vertexArray: WebGLVertexArrayObject | null = null;
-  private uniforms = new Map<string, WebGLUniformLocation>();
+  private uniforms = new Map<WebGLProgram, Map<string, WebGLUniformLocation>>();
   private readonly textures = new Map<string, WebGLTexture>();
   private readonly images = new Map<string, ImageBitmap>();
 
@@ -112,53 +165,89 @@ export class QuadRenderer {
     if (!program || gl.isContextLost()) return;
     gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
     gl.clearColor(0, 0, 0, 0);
-    gl.clear(gl.COLOR_BUFFER_BIT);
-    gl.useProgram(program);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.bindVertexArray(this.vertexArray);
-    gl.uniform2f(this.uniform("uSize"), QUAD_WIDTH, QUAD_HEIGHT);
-    gl.uniform1f(this.uniform("uMargin"), GLOW_MARGIN);
     for (const quad of quads) {
+      gl.useProgram(program);
+      gl.uniform2f(this.uniform(program, "uSize"), QUAD_WIDTH, QUAD_HEIGHT);
+      gl.uniform1f(this.uniform(program, "uMargin"), GLOW_MARGIN);
       const texture = this.textures.get(quad.textureId);
       if (!texture) continue;
+      gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, texture);
-      gl.uniformMatrix4fv(this.uniform("uMvp"), false, quad.mvp);
-      gl.uniform1f(this.uniform("uAlpha"), quad.alpha);
-      gl.uniform3f(this.uniform("uBorder"), ...quad.border);
-      gl.uniform1f(this.uniform("uBorderMix"), quad.borderMix);
-      gl.uniform3f(this.uniform("uGlowColour"), ...quad.border);
-      gl.uniform1f(this.uniform("uGlow"), quad.glow);
+      gl.uniformMatrix4fv(this.uniform(program, "uMvp"), false, quad.mvp);
+      gl.uniform1f(this.uniform(program, "uAlpha"), quad.alpha);
+      gl.uniform3f(this.uniform(program, "uBorder"), ...quad.border);
+      gl.uniform1f(this.uniform(program, "uBorderMix"), quad.borderMix);
+      gl.uniform3f(this.uniform(program, "uGlowColour"), ...quad.border);
+      gl.uniform1f(this.uniform(program, "uGlow"), quad.glow);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      if (quad.relief && quad.relief.amount > RELIEF_MIN_AMOUNT) this.drawRelief(quad, texture, quad.relief);
     }
+  }
+
+  private drawRelief(quad: QuadDraw, depthTexture: WebGLTexture, relief: ReliefDraw): void {
+    const { gl, reliefProgram: program } = this;
+    const albedo = this.textures.get(relief.albedoId);
+    if (!program || !albedo) return;
+    gl.useProgram(program);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LEQUAL);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, depthTexture);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, albedo);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.uniform1i(this.uniform(program, "uDepth"), 0);
+    gl.uniform1i(this.uniform(program, "uAlbedo"), 1);
+    gl.uniformMatrix4fv(this.uniform(program, "uMvp"), false, quad.mvp);
+    gl.uniform2f(this.uniform(program, "uSize"), QUAD_WIDTH, QUAD_HEIGHT);
+    gl.uniform1f(this.uniform(program, "uRelief"), relief.depth * relief.amount);
+    gl.uniform3f(this.uniform(program, "uTint"), ...relief.tint);
+    gl.drawArrays(gl.TRIANGLES, 0, GRID_WIDTH * GRID_HEIGHT * 6);
+    gl.disable(gl.DEPTH_TEST);
   }
 
   dispose(): void {
     this.clearImages();
-    if (this.program) this.gl.deleteProgram(this.program);
+    for (const program of [this.program, this.reliefProgram]) if (program) this.gl.deleteProgram(program);
     this.program = null;
+    this.reliefProgram = null;
   }
 
   private build(): void {
     const { gl } = this;
-    const program = gl.createProgram();
-    if (!program) throw new Error("cannot create a program");
-    gl.attachShader(program, compile(gl, gl.VERTEX_SHADER, VERTEX_SOURCE));
-    gl.attachShader(program, compile(gl, gl.FRAGMENT_SHADER, FRAGMENT_SOURCE));
-    gl.linkProgram(program);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-      throw new Error(gl.getProgramInfoLog(program) ?? "program failed to link");
-    }
-    this.program = program;
+    this.program = this.link(VERTEX_SOURCE, FRAGMENT_SOURCE);
+    this.reliefProgram = this.link(RELIEF_VERTEX_SOURCE, RELIEF_FRAGMENT_SOURCE);
     this.vertexArray = gl.createVertexArray();
     this.uniforms = new Map();
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   }
 
-  private uniform(name: string): WebGLUniformLocation | null {
-    const known = this.uniforms.get(name);
+  private link(vertexSource: string, fragmentSource: string): WebGLProgram {
+    const { gl } = this;
+    const program = gl.createProgram();
+    if (!program) throw new Error("cannot create a program");
+    gl.attachShader(program, compile(gl, gl.VERTEX_SHADER, vertexSource));
+    gl.attachShader(program, compile(gl, gl.FRAGMENT_SHADER, fragmentSource));
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+      throw new Error(gl.getProgramInfoLog(program) ?? "program failed to link");
+    }
+    return program;
+  }
+
+  private uniform(program: WebGLProgram, name: string): WebGLUniformLocation | null {
+    let locations = this.uniforms.get(program);
+    if (!locations) {
+      locations = new Map();
+      this.uniforms.set(program, locations);
+    }
+    const known = locations.get(name);
     if (known) return known;
-    const location = this.program ? this.gl.getUniformLocation(this.program, name) : null;
-    if (location) this.uniforms.set(name, location);
+    const location = this.gl.getUniformLocation(program, name);
+    if (location) locations.set(name, location);
     return location;
   }
 

@@ -18,8 +18,10 @@ const { poster } = Astro.props;
     <div
       class="stage"
       data-stage
+      role="group"
       tabindex="0"
-      aria-label="Before and after comparison. Press space to pause, comma and period to step one frame."
+      aria-label="Before and after comparison"
+      aria-describedby="stage-help"
     >
       <div class="pane" data-pane="original"><div class="zoomed"><canvas width="960" height="600" aria-hidden="true"></canvas></div></div>
       <div class="pane pane-deckito" data-pane="deckito"><div class="zoomed"><canvas width="960" height="600" aria-hidden="true"></canvas></div></div>
@@ -64,6 +66,7 @@ const { poster } = Astro.props;
       <button class="pill retry" type="button" data-retry hidden>Try again</button>
     </div>
 
+    <p class="visually-hidden" id="stage-help">Press space to pause, comma and period to step one frame, arrow keys on the handle to move it.</p>
     <div class="stage-tools">
       <div class="segmented" role="group" aria-label="Left side shows">
         <button type="button" data-mode="original" aria-pressed="true">Original</button>

@@ -64,19 +64,36 @@ export function pulledPlacement(aspect: number): { x: number; y: number; scale: 
   return { x: wide ? halfWidth * 0.3 : 0, y: halfHeight * 0.2, scale: Math.min(widthFit, heightFit) };
 }
 
+/** What is the same for every layer in one frame; computing it once saves repeated matrix work. */
+export interface FrameContext {
+  camera: Mat4;
+  projection: Mat4;
+  placement: ReturnType<typeof pulledPlacement>;
+}
+
+export function frameContext(state: StackState, aspect: number): FrameContext {
+  return { camera: viewMatrix(state.view), projection: projection(aspect), placement: pulledPlacement(aspect) };
+}
+
 /** The pose of layer `index`, blending from its place in the stack to the pulled-out card. */
-export function poseLayer(index: number, count: number, state: StackState, aspect: number): LayerPose {
+export function poseLayer(
+  index: number,
+  count: number,
+  state: StackState,
+  aspect: number,
+  context: FrameContext = frameContext(state, aspect),
+): LayerPose {
   const { view } = state;
   const reveal = state.reveal[index] ?? 1;
   const hover = state.hover[index] ?? 0;
   const pull = state.pull[index] ?? 0;
   const stacked = transform(
-    viewMatrix(view),
+    context.camera,
     -state.focus * GROUP_SHIFT + hover * 0.14,
     (1 - reveal) * -0.5 + hover * 0.1,
     layerOffset(index, count, view.spread) * reveal + hover * 0.3,
   );
-  const placement = pulledPlacement(aspect);
+  const { placement } = context;
   const yaw = lerp(view.yaw, state.cardYaw, pull);
   const pitch = lerp(view.pitch, state.cardPitch, pull);
   const x = lerp(stacked[0], placement.x, pull);
@@ -85,9 +102,9 @@ export function poseLayer(index: number, count: number, state: StackState, aspec
   const scale = lerp(1, placement.scale, pull);
   const pose = multiply(
     translation(x, y, z),
-    multiply(rotationX(pitch), multiply(rotationY(yaw), scaling(scale, scale, 1))),
+    multiply(rotationX(pitch), multiply(rotationY(yaw), scaling(scale, scale, scale))),
   );
-  const mvp = multiply(projection(aspect), pose);
+  const mvp = multiply(context.projection, pose);
   return { mvp, viewDepth: z, corners: projectCorners(mvp) };
 }
 

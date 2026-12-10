@@ -1,7 +1,15 @@
 import { hslToRgb } from "./color";
 import { all, prefersReducedMotion, required } from "./dom";
 import { LAYER_DEFS, type LayerDef, type Slot } from "./layer-defs";
-import { drawOrder, type LayerPose, pickPose, poseLayer, type StackState } from "./layer-geometry";
+import {
+  drawOrder,
+  frameContext,
+  type LayerPose,
+  pickPose,
+  poseLayer,
+  QUAD_HEIGHT,
+  type StackState,
+} from "./layer-geometry";
 import { type QuadDraw, QuadRenderer } from "./quad-renderer";
 import type { Scene } from "./scene";
 
@@ -9,8 +17,8 @@ const REST_YAW = -0.44;
 const REST_PITCH = 0.3;
 const YAW_LIMIT = 1.2;
 const PITCH_LIMIT = 0.8;
-const CARD_YAW_LIMIT = 0.9;
-const CARD_PITCH_LIMIT = 0.6;
+const CARD_YAW_LIMIT = 1.15;
+const CARD_PITCH_LIMIT = 0.8;
 const DRAG_RADIANS_PER_PIXEL = 0.006;
 const CLICK_SLOP_PIXELS = 4;
 const SMOOTHING_PER_SECOND = 9;
@@ -22,6 +30,8 @@ const MAX_PIXEL_RATIO = 2;
 const SATURATION = 0.85;
 const LIGHTNESS = 0.62;
 
+const DEFAULT_HINT = "Drag to turn it. Click anywhere to put it back.";
+const BORDER_COLOURS = LAYER_DEFS.map((layer) => hslToRgb(layer.hue, SATURATION, LIGHTNESS));
 const textureId = (layer: LayerDef, slot: Slot): string => (layer.perSlot ? `${layer.id}:${slot}` : layer.id);
 const easeOutCubic = (amount: number): number => 1 - (1 - amount) ** 3;
 const approach = (current: number, target: number, amount: number): number =>
@@ -43,6 +53,7 @@ export class LayerStack {
   private readonly putBack: HTMLButtonElement;
   private readonly flat: HTMLImageElement;
   private readonly status: HTMLElement;
+  private readonly announce: HTMLElement;
   private readonly info: { eyebrow: HTMLElement; title: HTMLElement; text: HTMLElement; hint: HTMLElement };
   private scene: Scene | null = null;
   private slot: Slot = 1;
@@ -53,6 +64,8 @@ export class LayerStack {
   private poses: LayerPose[] = [];
   private visible = false;
   private built = false;
+  private needsLoad = true;
+  private shownChip = "";
   private buildStart = 0;
   private frameRequest = 0;
   private lastTimestamp = 0;
@@ -67,6 +80,7 @@ export class LayerStack {
     this.putBack = required(this.stage, "[data-put-back]");
     this.flat = required(this.stage, "[data-flat]");
     this.status = required(this.stage, "[data-status]");
+    this.announce = required(this.stage, "[data-announce]");
     this.info = {
       eyebrow: required(this.stage, "[data-info-eyebrow]"),
       title: required(this.stage, "[data-info-title]"),
@@ -99,12 +113,16 @@ export class LayerStack {
     this.scene = scene;
     this.loadToken += 1;
     this.renderer?.clearImages();
+    this.needsLoad = true;
     this.refreshFlat();
-    if (this.visible) {
-      void this.loadImages();
-      this.rebuild();
-    }
+    if (this.visible) this.startLoading();
     this.requestFrame();
+  }
+
+  private startLoading(): void {
+    this.needsLoad = false;
+    void this.loadImages();
+    this.rebuild();
   }
 
   rebuild(): void {
@@ -134,6 +152,7 @@ export class LayerStack {
       button.innerHTML = '<span class="dot"></span><span class="layer-name"></span>';
       required<HTMLElement>(button, ".dot").textContent = String(index + 1);
       required<HTMLElement>(button, ".layer-name").textContent = layer.title;
+      button.setAttribute("aria-label", `Layer ${index + 1}: ${layer.title}`);
       button.addEventListener("click", () => this.toggle(index));
       button.addEventListener("pointerenter", () => this.hover(index));
       button.addEventListener("pointerleave", () => this.hover(-1));
@@ -155,14 +174,18 @@ export class LayerStack {
     this.select(index === this.selected ? -1 : index);
   }
 
-  private select(index: number): void {
+  private select(index: number, restoreFocus = false): void {
+    const previous = this.selected;
     this.selected = index;
     this.target.cardYaw = 0;
     this.target.cardPitch = 0;
     this.buttons.forEach((button, position) => {
       button.setAttribute("aria-pressed", String(position === index));
     });
+    const hadFocus = document.activeElement === this.putBack;
     this.putBack.hidden = index < 0;
+    if ((restoreFocus || hadFocus) && index < 0) this.buttons[previous]?.focus();
+    this.announce.textContent = index >= 0 ? `${LAYER_DEFS[index]?.title ?? ""} pulled out` : "Layer put back";
     this.stage.dataset["pulled"] = String(index >= 0);
     this.showInfo(index >= 0 ? index : this.hovered >= 0 ? this.hovered : LAYER_DEFS.length - 1);
     this.refreshFlat();
@@ -184,6 +207,7 @@ export class LayerStack {
     this.info.title.textContent = layer.title;
     this.info.text.textContent = layer.text;
     this.info.hint.hidden = this.selected < 0;
+    this.info.hint.textContent = layer.hint ?? DEFAULT_HINT;
   }
 
   private setSlot(slot: Slot): void {
@@ -241,11 +265,12 @@ export class LayerStack {
       button.addEventListener("click", () => this.setSlot(Number(button.dataset["slot"]) === 2 ? 2 : 1));
     }
     required<HTMLButtonElement>(this.root, "[data-rebuild]").addEventListener("click", () => this.rebuild());
-    this.putBack.addEventListener("click", () => this.select(-1));
+    this.putBack.addEventListener("click", () => this.select(-1, true));
     document.addEventListener("keydown", (event) => {
-      if (event.key === "Escape" && this.selected >= 0) this.select(-1);
+      if (event.key === "Escape" && this.selected >= 0 && this.visible) this.select(-1, true);
     });
     canvas.addEventListener("pointerdown", (event) => {
+      if (this.drag || event.button !== 0) return;
       canvas.setPointerCapture(event.pointerId);
       this.drag = {
         pointerId: event.pointerId,
@@ -258,8 +283,9 @@ export class LayerStack {
     canvas.addEventListener("pointermove", (event) => this.onPointerMove(event));
     canvas.addEventListener("pointerup", (event) => {
       const drag = this.drag;
+      if (!drag || drag.pointerId !== event.pointerId) return;
       this.drag = null;
-      if (!drag || drag.moved) return;
+      if (drag.moved) return;
       if (this.selected >= 0) this.select(-1);
       else {
         const picked = this.pick(event);
@@ -283,10 +309,7 @@ export class LayerStack {
       ([entry]) => {
         this.visible = entry?.isIntersecting ?? false;
         if (!this.visible) return;
-        if (!this.built && this.scene) {
-          void this.loadImages();
-          this.rebuild();
-        }
+        if (this.needsLoad && this.scene) this.startLoading();
         this.requestFrame();
       },
       { threshold: 0.3 },
@@ -363,7 +386,7 @@ export class LayerStack {
           ? 1
           : Math.min(1, Math.max(0, (now - this.buildStart - index * BUILD_STAGGER_MS) / BUILD_DURATION_MS));
       reveal[index] = this.built || !this.renderer ? easeOutCubic(progress) : 0;
-      if (reveal[index] !== 1) settled = false;
+      if (this.built && reveal[index] !== 1) settled = false;
       hover[index] = move(hover[index] ?? 0, index === this.hovered || index === this.selected ? 1 : 0);
       pull[index] = move(pull[index] ?? 0, index === this.selected ? 1 : 0);
     }
@@ -379,7 +402,8 @@ export class LayerStack {
     renderer.resize(width, height);
     const aspect = width / height;
     const count = LAYER_DEFS.length;
-    this.poses = Array.from({ length: count }, (_, index) => poseLayer(index, count, this.state, aspect));
+    const context = frameContext(this.state, aspect);
+    this.poses = Array.from({ length: count }, (_, index) => poseLayer(index, count, this.state, aspect, context));
     const quads = drawOrder(this.poses, this.state.pull).flatMap((index): QuadDraw[] => {
       const layer = LAYER_DEFS[index];
       const pose = this.poses[index];
@@ -392,9 +416,19 @@ export class LayerStack {
           textureId: textureId(layer, this.slot),
           mvp: pose.mvp,
           alpha: (this.state.reveal[index] ?? 1) * (1 - dim * (1 - DIMMED_ALPHA)),
-          border: hslToRgb(layer.hue, SATURATION, LIGHTNESS),
+          border: BORDER_COLOURS[index] ?? [1, 1, 1],
           borderMix: 0.45 + 0.55 * lit,
           glow: Math.max(0.08, lit * 0.42),
+          ...(layer.relief === undefined
+            ? {}
+            : {
+                relief: {
+                  albedoId: "current",
+                  amount: pulled,
+                  depth: layer.relief * QUAD_HEIGHT,
+                  tint: BORDER_COLOURS[index] ?? [1, 1, 1],
+                },
+              }),
         },
       ];
     });
@@ -417,7 +451,10 @@ export class LayerStack {
     this.chip.hidden = !pose || !layer;
     if (!pose || !layer) return;
     const corner = pose.corners[3];
-    this.chip.textContent = layer.title;
+    if (this.shownChip !== layer.title) {
+      this.shownChip = layer.title;
+      this.chip.textContent = layer.title;
+    }
     this.chip.style.transform = `translate(${(corner[0] * 0.5 + 0.5) * width + 18}px, ${(0.5 - corner[1] * 0.5) * height - 14}px)`;
   }
 }

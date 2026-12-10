@@ -22,12 +22,25 @@ function loadScene(id: string): Promise<Scene> {
 }
 
 const buttons = all<HTMLButtonElement>(document, "[data-scene]");
+let latest = "";
+let shown = "";
+
+const markPressed = (id: string): void => {
+  for (const button of buttons) button.setAttribute("aria-pressed", String(button.dataset["scene"] === id));
+};
 
 async function show(id: string): Promise<void> {
-  for (const button of buttons) button.setAttribute("aria-pressed", String(button.dataset["scene"] === id));
+  latest = id;
+  markPressed(id);
   try {
-    announceScene(await loadScene(id));
+    const scene = await loadScene(id);
+    if (latest !== id) return;
+    shown = id;
+    announceScene(scene);
   } catch {
+    if (latest !== id) return;
+    latest = shown;
+    markPressed(shown);
     announceSceneFailure("Could not load this scene.");
   }
 }

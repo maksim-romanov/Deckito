@@ -61,6 +61,26 @@ describe("FrameStore", () => {
     expect(store.hasAll(all.slice(30, 60))).toBe(true);
   });
 
+  it("downloads prioritised frames before the rest of the queue", async () => {
+    const order: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        order.push(url);
+        return { ok: true, blob: async () => new Blob(["x"]) };
+      }),
+    );
+    const scene = makeScene(31);
+    const store = new FrameStore(scene);
+    const all = scene.allKeysInPlayOrder();
+    store.fetchInOrder(all);
+    const late = all.slice(-3);
+    store.prioritize(late);
+    await settle();
+    const lateUrls = late.map((key) => scene.url(key));
+    expect(order.slice(6, 9).sort()).toEqual([...lateUrls].sort());
+  });
+
   it("reports a failed download", async () => {
     vi.stubGlobal(
       "fetch",

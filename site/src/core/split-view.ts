@@ -15,6 +15,7 @@ export class SplitView {
   touchedByUser = false;
   private view: ZoomPan = FIT;
   private drag: Drag | null = null;
+  private activePointer: number | null = null;
   private pressed: { x: number; y: number } | null = null;
   private announceTimer = 0;
   private readonly divider: HTMLElement;
@@ -32,10 +33,11 @@ export class SplitView {
     this.split = Math.min(1, Math.max(0, value));
     this.stage.style.setProperty("--split", `${this.split * 100}%`);
     window.clearTimeout(this.announceTimer);
-    this.announceTimer = window.setTimeout(
-      () => this.divider.setAttribute("aria-valuenow", String(Math.round(this.split * 100))),
-      ANNOUNCE_DELAY_MS,
-    );
+    this.announceTimer = window.setTimeout(() => {
+      const percent = Math.round(this.split * 100);
+      this.divider.setAttribute("aria-valuenow", String(percent));
+      this.divider.setAttribute("aria-valuetext", `${percent}% original, ${100 - percent}% with Deckito`);
+    }, ANNOUNCE_DELAY_MS);
   }
 
   private apply(): void {
@@ -64,17 +66,20 @@ export class SplitView {
   private bind(): void {
     const { stage, divider } = this;
     stage.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0 || this.activePointer !== null) return;
       if ((event.target as Element).closest("button, [data-controls]")) return;
-      stage.setPointerCapture(event.pointerId);
-      this.pressed = { x: event.clientX, y: event.clientY };
       const onDivider = (event.target as Element).closest(".divider") !== null;
+      if (event.pointerType === "touch" && !onDivider && this.view.zoom === 1) return;
+      stage.setPointerCapture(event.pointerId);
+      this.activePointer = event.pointerId;
+      this.pressed = { x: event.clientX, y: event.clientY };
       this.drag =
         onDivider || this.view.zoom === 1 ? { kind: "divider" } : { kind: "pan", x: event.clientX, y: event.clientY };
       if (this.drag.kind === "divider") this.setSplit(this.splitFromPointer(event), true);
     });
     stage.addEventListener("pointermove", (event) => {
       const { drag, pressed } = this;
-      if (!drag || !pressed) return;
+      if (!drag || !pressed || event.pointerId !== this.activePointer) return;
       if (drag.kind === "divider") {
         this.setSplit(this.splitFromPointer(event), true);
       } else if (Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) > DRAG_SLOP_PIXELS) {
@@ -88,12 +93,15 @@ export class SplitView {
         this.apply();
       }
     });
-    const release = (): void => {
+    const release = (event: PointerEvent): void => {
+      if (event.pointerId !== this.activePointer) return;
       this.drag = null;
       this.pressed = null;
+      this.activePointer = null;
     };
     stage.addEventListener("pointerup", release);
     stage.addEventListener("pointercancel", release);
+    stage.addEventListener("lostpointercapture", release);
     stage.addEventListener(
       "wheel",
       (event) => {
@@ -105,7 +113,12 @@ export class SplitView {
       { passive: false },
     );
     divider.addEventListener("keydown", (event) => {
-      const moves: Record<string, number> = { ArrowLeft: -KEYBOARD_STEP, ArrowRight: KEYBOARD_STEP };
+      const moves: Record<string, number> = {
+        ArrowLeft: -KEYBOARD_STEP,
+        ArrowDown: -KEYBOARD_STEP,
+        ArrowRight: KEYBOARD_STEP,
+        ArrowUp: KEYBOARD_STEP,
+      };
       const move = moves[event.key];
       if (move !== undefined) this.setSplit(this.split + move, true);
       else if (event.key === "Home") this.setSplit(0, true);

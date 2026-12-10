@@ -100,7 +100,6 @@
   width: 22px;
   height: 22px;
   box-shadow: 0 0 0 2px var(--bg);
-  will-change: transform;
 }
 
 .chip-layer {
@@ -109,7 +108,6 @@
   padding: 4px 10px;
   border-radius: 999px;
   font-size: 12px;
-  will-change: transform;
 }
 
 .put-back {

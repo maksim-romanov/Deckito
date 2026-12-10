@@ -43,6 +43,8 @@ export class ComparePlayer {
   private refreshRate = 0;
   private visible = false;
   private started = false;
+  private buffering = false;
+  private paintedTick = -1;
   private introStarted = false;
   private frameRequest = 0;
   private lastTimestamp = 0;
@@ -76,12 +78,14 @@ export class ComparePlayer {
     this.clock = clock;
     this.store = store;
     this.started = false;
+    this.buffering = false;
+    this.paintedTick = -1;
     this.original.forget();
     this.deckito.forget();
     this.poster.src = scene.url(realKey(0));
     this.poster.hidden = false;
-    this.leftMeta.textContent = `${scene.originalCount} frames · 30 fps`;
     this.rightMeta.textContent = `${scene.shownCount} frames · 90 fps`;
+    this.setLeftMode(this.leftMode);
     this.filmstrip.setScene(scene);
     this.showStatus("Loading frames…");
     this.setPlayingState(false);
@@ -150,7 +154,9 @@ export class ComparePlayer {
     if (!clock || !store || !scene) return;
     this.setPlayingState(false);
     clock.stepTo(tick);
-    store.want(scene.keysFrom(clock.tick, LOOK_AHEAD_TICKS));
+    const needed = scene.keysFrom(clock.tick, LOOK_AHEAD_TICKS);
+    store.prioritize(needed);
+    store.want(needed);
     this.requestFrame();
   }
 
@@ -163,13 +169,16 @@ export class ComparePlayer {
     if (!store || !scene || !clock) return;
     if (store.failed) {
       this.showStatus("Could not load the frames.", true);
-      return;
+    } else if (this.started && !this.buffering) {
+      this.status.hidden = true;
+      this.retry.hidden = true;
     }
     store.want(scene.keysFrom(clock.tick, LOOK_AHEAD_TICKS));
     if (this.started) {
       this.requestFrame();
       return;
     }
+    if (store.failed) return;
     if (!store.hasAll(scene.keysFrom(clock.tick, START_READY_TICKS))) return;
     this.started = true;
     this.status.hidden = true;
@@ -195,7 +204,17 @@ export class ComparePlayer {
     if (!clock || !store || !scene) return;
     const elapsed = this.lastTimestamp ? Math.min((timestamp - this.lastTimestamp) / 1000, MAX_FRAME_GAP_SECONDS) : 0;
     this.lastTimestamp = timestamp;
-    clock.advance(elapsed);
+    const ready = store.hasAll(scene.keysFrom(clock.tick, 1));
+    if (ready) {
+      clock.advance(elapsed);
+      if (this.buffering) {
+        this.buffering = false;
+        if (!store.failed) this.status.hidden = true;
+      }
+    } else if (clock.playing && !this.buffering && !store.failed) {
+      this.buffering = true;
+      this.showStatus("Loading frames…");
+    }
     this.paint();
     store.want(scene.keysFrom(clock.tick, LOOK_AHEAD_TICKS));
     if (clock.playing && this.visible) this.requestFrame();
@@ -229,9 +248,12 @@ export class ComparePlayer {
       context.globalAlpha = 1;
       return true;
     });
-    const generated = position.slot > 0;
-    this.counter.textContent = generated ? `new ${position.slot}/${SHOWN_PER_REAL}` : `real ${position.real}`;
-    this.stage.dataset["frame"] = generated ? "generated" : "real";
+    if (position.tick !== this.paintedTick) {
+      this.paintedTick = position.tick;
+      const generated = position.slot > 0;
+      this.counter.textContent = generated ? `new ${position.slot}/${SHOWN_PER_REAL}` : `real ${position.real}`;
+      this.stage.dataset["frame"] = generated ? "generated" : "real";
+    }
   }
 
   private startIntroSweep(): void {
@@ -250,7 +272,7 @@ export class ComparePlayer {
 
   private bind(): void {
     this.stage.addEventListener("keydown", (event) => {
-      if ((event.target as Element).closest(".divider")) return;
+      if ((event.target as Element).closest("button, [role=slider]")) return;
       if (event.key === " ") {
         event.preventDefault();
         this.toggle();

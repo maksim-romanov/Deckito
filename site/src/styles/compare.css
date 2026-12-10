@@ -1,5 +1,5 @@
 .compare {
-  --chrome: 372px;
+  --chrome: 396px;
 }
 
 .stage {
@@ -409,7 +409,6 @@
   margin-left: -1px;
   background: #fff;
   pointer-events: none;
-  will-change: transform;
 }
 
 .grip {
@@ -422,6 +421,7 @@
   background: #fff;
   cursor: ew-resize;
   pointer-events: auto;
+  touch-action: none;
 }
 
 .seeker {

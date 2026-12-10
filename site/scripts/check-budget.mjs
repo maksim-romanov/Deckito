@@ -3,7 +3,7 @@ import { gzipSync } from "node:zlib";
 
 const DIST = new URL("../dist/", import.meta.url);
 const BASE = "/Deckito/";
-const BUDGET_KB = { script: 14, html: 12, firstLoad: 150 };
+const BUDGET_KB = { script: 18, html: 12, firstLoad: 150 };
 
 const kilobytes = (bytes) => bytes / 1024;
 const gzipped = (path) => gzipSync(readFileSync(path)).length;

@@ -11,6 +11,10 @@ export interface LayerDef {
   text: string;
   /** True when the picture differs between the two generated frames. */
   perSlot: boolean;
+  /** How far the card rises out of its plane by its own depth when pulled out, in card heights. */
+  relief?: number;
+  /** Replaces the default "drag to turn it" line while the layer is pulled out. */
+  hint?: string;
   url: (scene: Scene, slot: Slot) => string;
 }
 
@@ -41,6 +45,8 @@ export const LAYER_DEFS: readonly LayerDef[] = [
   {
     id: "depth",
     hue: 48,
+    relief: 0.4,
+    hint: "Drag to turn it: the scene rises out of the card by its depth. Click anywhere to put it back.",
     title: "Depth",
     text: "How far each pixel is from the camera, from the game's depth buffer. Near is bright. It tells which object hides which.",
     perSlot: false,
