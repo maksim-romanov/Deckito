@@ -5,9 +5,10 @@ members = ["crates/fg-gpu", "crates/fg-bench", "crates/fg-layer"]
 [workspace.package]
 edition = "2021"
 license = "MIT"
-version = "0.0.0"
+version = "0.1.0-alpha.1"
 
 [profile.release]
 panic = "unwind"
 lto = "thin"
 codegen-units = 1
+strip = true

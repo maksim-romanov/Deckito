@@ -1,0 +1,11 @@
+{
+  "name": "Frame Gen Control",
+  "author": "Maksim Romanov",
+  "flags": [],
+  "api_version": 2,
+  "publish": {
+    "tags": ["frame-generation"],
+    "description": "Switch deck-framegen on and off, cap real frames per second and watch live frame timings.",
+    "image": ""
+  }
+}

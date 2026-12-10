@@ -93,6 +93,7 @@ pub(crate) unsafe fn dump_frame(queue: vk::Queue, info: *const vk::PresentInfoKH
             }
         }
     }
+    let Some(directory) = directory else { return };
     let line = match dump::capture(&tools, queue, family, &targets, &directory, frame) {
         Ok(index) => index,
         Err(error) => format!("dump failed at frame {frame}: {error}\n"),

@@ -45,11 +45,17 @@ pub(crate) static SHOWN_INTERVAL: Mutex<Samples> = Mutex::new(Samples::new());
 pub(crate) static HOOK_COST: Mutex<Samples> = Mutex::new(Samples::new());
 
 /// Records the time since the previous call in `previous` as one sample of `samples`.
-pub(crate) fn record_interval(samples: &Mutex<Samples>, previous: &Mutex<Option<Instant>>) {
+pub(crate) fn record_interval(
+    samples: &Mutex<Samples>,
+    previous: &Mutex<Option<Instant>>,
+    average: &std::sync::atomic::AtomicU64,
+) {
     let now = Instant::now();
     let last = previous.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).replace(now);
     if let Some(last) = last {
-        samples.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(now.duration_since(last).as_micros() as u64);
+        let micros = now.duration_since(last).as_micros() as u64;
+        samples.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(micros);
+        crate::overlay::fold_interval(average, micros);
     }
 }
 

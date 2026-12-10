@@ -1,14 +1,16 @@
 #version 450
 
-// Builds the frame at time t between the previous (t = 0) and current (t = 1) frame from
-// the per-pixel flow (current -> previous), then restores HUD pixels from the real frame.
+// Builds the frame at time t between the previous (t = 0) and current (t = 1) frame from the
+// scattered flow. Pixels no surface landed on get the flow of the background around them;
+// then both frames are sampled along that flow, taps that fall outside the screen are
+// replaced by the other frame, and HUD pixels are restored from the real frame.
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
 layout(set = 0, binding = 0) uniform sampler2D uPrevious;
 layout(set = 0, binding = 1) uniform sampler2D uCurrent;
 layout(set = 0, binding = 2) uniform sampler2D uPresented;
-layout(set = 0, binding = 3) uniform sampler2D uFlow;
+layout(set = 0, binding = 3, rg32ui) uniform readonly uimage2D uResolved;
 layout(set = 0, binding = 4, rgba8) uniform writeonly image2D uOutput;
 layout(set = 0, binding = 5) uniform sampler2D uDepthPrevious;
 layout(set = 0, binding = 6) uniform sampler2D uDepthCurrent;
@@ -21,11 +23,96 @@ layout(push_constant) uniform Params {
     float hudThreshold;
     float occlusionLow;
     float occlusionHigh;
+    float farTolerance;
 } params;
 
-vec2 flowAt(vec2 position) {
-    const ivec2 pixel = clamp(ivec2(floor(position + 0.5)), ivec2(0), params.size - 1);
-    return texelFetch(uFlow, pixel, 0).rg;
+const int STEP_COUNT = 12;
+const int STEPS[STEP_COUNT] = int[STEP_COUNT](1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64);
+const ivec2 DIRECTIONS[8] = ivec2[8](
+    ivec2(-1, -1), ivec2(0, -1), ivec2(1, -1), ivec2(-1, 0), ivec2(1, 0), ivec2(-1, 1), ivec2(0, 1), ivec2(1, 1));
+const ivec2 AXES[4] = ivec2[4](ivec2(1, 0), ivec2(0, 1), ivec2(1, 1), ivec2(-1, 1));
+
+bool inside(ivec2 pixel) {
+    return all(greaterThanEqual(pixel, ivec2(0))) && all(lessThan(pixel, params.size));
+}
+
+// x = flow as two halves, y = depth bits with the valid flag in bit 0 (the depth has only 13
+// significant bits); all zero = no surface.
+vec4 unpackResolved(uvec2 packed) {
+    return vec4(unpackHalf2x16(packed.x), uintBitsToFloat(packed.y & ~1u), float(packed.y & 1u));
+}
+
+vec4 resolvedAt(ivec2 pixel) {
+    return inside(pixel) ? unpackResolved(imageLoad(uResolved, pixel).xy) : vec4(0.0);
+}
+
+bool insideScreen(vec2 position) {
+    return all(greaterThanEqual(position, vec2(-0.5))) && all(lessThan(position, vec2(params.size) - 0.5));
+}
+
+// Fills a hole: a thin crack takes the flow of the nearest neighbour, a wide hole takes the
+// flow of the farthest (background) surface found around it. Returns the flow in .xy and the
+// kind in .z: 1 crack, 2 disocclusion, 3 nothing found.
+vec3 fillHole(ivec2 pixel) {
+    bool thin = false;
+    float nearestDepth = -1.0;
+    vec2 nearestFlow = vec2(0.0);
+    for (int axis = 0; axis < 4; ++axis) {
+        bool forward = false;
+        bool backward = false;
+        for (int reach = 1; reach <= 2; ++reach) {
+            for (int sign = 1; sign >= -1; sign -= 2) {
+                const vec4 neighbour = resolvedAt(pixel + AXES[axis] * (sign * reach));
+                if (neighbour.w > 0.5) {
+                    if (sign == 1) {
+                        forward = true;
+                    } else {
+                        backward = true;
+                    }
+                    if (neighbour.z > nearestDepth) {
+                        nearestDepth = neighbour.z;
+                        nearestFlow = neighbour.xy;
+                    }
+                }
+            }
+        }
+        thin = thin || (forward && backward);
+    }
+    if (thin && nearestDepth >= 0.0) {
+        return vec3(nearestFlow, 1.0);
+    }
+
+    bool hit[8];
+    vec4 found[8];
+    int hitStep[8];
+    float farthest = 1e30;
+    for (int direction = 0; direction < 8; ++direction) {
+        hit[direction] = false;
+        found[direction] = vec4(0.0);
+        hitStep[direction] = 0;
+        for (int step = 0; step < STEP_COUNT; ++step) {
+            const vec4 neighbour = resolvedAt(pixel + DIRECTIONS[direction] * STEPS[step]);
+            if (neighbour.w > 0.5) {
+                hit[direction] = true;
+                found[direction] = neighbour;
+                hitStep[direction] = STEPS[step];
+                farthest = min(farthest, neighbour.z);
+                break;
+            }
+        }
+    }
+    vec2 sum = vec2(0.0);
+    float count = 0.0;
+    for (int direction = 0; direction < 8; ++direction) {
+        if (hit[direction] && found[direction].z <= farthest * (1.0 + params.farTolerance)) {
+            sum += found[direction].xy;
+            count += 1.0;
+        }
+    }
+    if (count > 0.0) {
+        return vec3(sum / count, 2.0);
+    }
+    return vec3(0.0, 0.0, 3.0);
 }
 
 void main() {
@@ -36,28 +123,46 @@ void main() {
     const vec2 inverseSize = 1.0 / vec2(params.size);
     const vec2 here = vec2(pixel);
 
-    const vec2 first = flowAt(here);
-    const vec2 flow = flowAt(here - (1.0 - params.t) * first);
+    const vec4 resolved = unpackResolved(imageLoad(uResolved, pixel).xy);
+    vec2 flow = resolved.xy;
+    float kind = 0.0;
+    if (resolved.w < 0.5) {
+        const vec3 filled = fillHole(pixel);
+        flow = filled.xy;
+        kind = filled.z;
+    }
 
-    const vec3 fromPrevious = texture(uPrevious, (here + params.t * flow + 0.5) * inverseSize).rgb;
-    const vec3 fromCurrent = texture(uCurrent, (here - (1.0 - params.t) * flow + 0.5) * inverseSize).rgb;
-    const vec3 currentHere = texelFetch(uCurrent, pixel, 0).rgb;
+    const vec2 previousPosition = here + params.t * flow;
+    const vec2 currentPosition = here - (1.0 - params.t) * flow;
+    const vec3 fromPrevious = texture(uPrevious, (previousPosition + 0.5) * inverseSize).rgb;
+    const vec3 fromCurrent = texture(uCurrent, (currentPosition + 0.5) * inverseSize).rgb;
+    const float depthPrevious = texture(uDepthPrevious, (previousPosition + 0.5) * inverseSize).r;
+    const float depthCurrent = texture(uDepthCurrent, (currentPosition + 0.5) * inverseSize).r;
 
     const float disagreement = max(max(abs(fromPrevious.r - fromCurrent.r),
                                        abs(fromPrevious.g - fromCurrent.g)),
                                    abs(fromPrevious.b - fromCurrent.b));
     const float fallback = smoothstep(params.consistencyLow, params.consistencyHigh, disagreement);
-    const vec2 previousPosition = here + params.t * flow;
-    const vec2 currentPosition = here - (1.0 - params.t) * flow;
-    const float depthPrevious = texture(uDepthPrevious, (previousPosition + 0.5) * inverseSize).r;
-    const float depthCurrent = texture(uDepthCurrent, (currentPosition + 0.5) * inverseSize).r;
     const float mismatch = abs(depthCurrent - depthPrevious) / max(max(depthCurrent, depthPrevious), 1e-7);
     const float occluded = smoothstep(params.occlusionLow, params.occlusionHigh, mismatch);
     const vec3 warped = mix(mix(fromPrevious, fromCurrent, params.t), fromCurrent, occluded);
-    const vec3 generated = mix(warped, fromCurrent, fallback);
+    vec3 generated = mix(warped, fromCurrent, fallback);
+    if (kind == 2.0) {
+        generated = fromPrevious;
+    } else if (kind == 3.0) {
+        generated = fromCurrent;
+    }
+
+    const bool previousInside = insideScreen(previousPosition);
+    const bool currentInside = insideScreen(currentPosition);
+    if (previousInside && !currentInside) {
+        generated = fromPrevious;
+    } else if (currentInside && !previousInside) {
+        generated = fromCurrent;
+    }
 
     const vec3 presented = texelFetch(uPresented, pixel, 0).rgb;
-    const vec3 expected = clamp(currentHere, 0.0, 1.0);
+    const vec3 expected = clamp(texelFetch(uCurrent, pixel, 0).rgb, 0.0, 1.0);
     const float difference = max(max(abs(presented.r - expected.r), abs(presented.g - expected.g)),
                                  abs(presented.b - expected.b));
     const vec3 result = difference > params.hudThreshold ? presented : generated;

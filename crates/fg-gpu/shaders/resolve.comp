@@ -1,0 +1,71 @@
+#version 450
+
+// Decodes the winner of every output cell into a flow, depth and validity, and drops
+// background pixels that slipped through cracks between nearer pixels.
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0, std430) readonly buffer Keys {
+    uint keys[];
+};
+layout(set = 0, binding = 1) uniform sampler2D uVelocity;
+layout(set = 0, binding = 2, rg32ui) uniform writeonly uimage2D uResolved;
+
+layout(push_constant) uniform Params {
+    ivec2 size;
+    float leakThreshold;
+} params;
+
+const int REACH = 2;
+const int TILE = 8 + 2 * REACH;
+shared float tileDepth[TILE * TILE];
+
+float globalDepth(ivec2 pixel) {
+    if (any(lessThan(pixel, ivec2(0))) || any(greaterThanEqual(pixel, params.size))) {
+        return -1.0;
+    }
+    const uint key = keys[pixel.y * params.size.x + pixel.x];
+    return key == 0u ? -1.0 : uintBitsToFloat((key >> 20) << 19);
+}
+
+float depthAt(ivec2 pixel) {
+    const ivec2 local = pixel - ivec2(gl_WorkGroupID.xy) * 8 + REACH;
+    return tileDepth[local.y * TILE + local.x];
+}
+
+void main() {
+    const ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    const ivec2 origin = ivec2(gl_WorkGroupID.xy) * 8 - REACH;
+    for (uint index = gl_LocalInvocationIndex; index < TILE * TILE; index += 64u) {
+        tileDepth[index] = globalDepth(origin + ivec2(int(index) % TILE, int(index) / TILE));
+    }
+    barrier();
+    if (any(greaterThanEqual(pixel, params.size))) {
+        return;
+    }
+    const uint key = keys[pixel.y * params.size.x + pixel.x];
+    if (key == 0u) {
+        imageStore(uResolved, pixel, uvec4(0u));
+        return;
+    }
+    const float depth = uintBitsToFloat((key >> 20) << 19);
+    bool valid = true;
+    const ivec2 directions[4] = ivec2[4](ivec2(1, 0), ivec2(0, 1), ivec2(1, 1), ivec2(-1, 1));
+    for (int reach = 1; reach <= 2; ++reach) {
+        for (int direction = 0; direction < 4; ++direction) {
+            const float ahead = depthAt(pixel + directions[direction] * reach);
+            const float behind = depthAt(pixel - directions[direction] * reach);
+            if (ahead > depth * (1.0 + params.leakThreshold) && behind > depth * (1.0 + params.leakThreshold)) {
+                valid = false;
+            }
+        }
+    }
+    if (!valid) {
+        imageStore(uResolved, pixel, uvec4(0u));
+        return;
+    }
+    const uint winner = (key & 0xFFFFFu) - 1u;
+    const ivec2 source = ivec2(int(winner) % params.size.x, int(winner) / params.size.x);
+    imageStore(uResolved, pixel, uvec4(
+        packHalf2x16(texelFetch(uVelocity, source, 0).rg), floatBitsToUint(depth) | 1u, 0u, 0u));
+}

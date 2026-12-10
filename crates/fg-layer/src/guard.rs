@@ -51,10 +51,8 @@ pub(crate) fn install_panic_hook() {
                 return;
             }
             DISABLED.store(true, Ordering::Relaxed);
-            let base = std::env::var("DECKFG_OUT")
-                .or_else(|_| std::env::var("HOME").map(|home| format!("{home}/deckfg-diag")))
-                .unwrap_or_else(|_| "/tmp/deckfg-diag".into());
-            let _ = std::fs::create_dir_all(&base);
+            let Some(base) = crate::state::log_base() else { return };
+            crate::state::create_private_directory(&base);
             if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(format!("{base}/panic.log")) {
                 use std::io::Write;
                 let _ = writeln!(file, "pid {} layer disabled after panic: {info}", std::process::id());

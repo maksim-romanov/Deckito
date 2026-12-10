@@ -1,0 +1,5 @@
+mode = present
+overlay = true
+generated_marker = true
+force_fifo = true
+acquire_wait_micros = 12000

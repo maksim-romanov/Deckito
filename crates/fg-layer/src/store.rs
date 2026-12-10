@@ -20,7 +20,86 @@ struct Slot {
     submitted: bool,
 }
 
+struct MappedBytes(*mut u8);
+
+// The pointer is only used under the global state lock, one thread at a time.
+unsafe impl Send for MappedBytes {}
+
+/// Two halves of a host-visible buffer holding the FPS strip: the copy reads one half while the
+/// next text is written into the other.
+struct OverlayBuffer {
+    buffer: vk::Buffer,
+    memory: vk::DeviceMemory,
+    mapped: MappedBytes,
+    active: usize,
+    width: u32,
+    height: u32,
+    visible: bool,
+}
+
+const OVERLAY_HALF_BYTES: u64 = (crate::overlay::MAX_WIDTH * crate::overlay::MAX_HEIGHT * 4) as u64;
+
+/// Host-visible, coherent, persistently mapped transfer-source buffer.
+pub struct HostBuffer {
+    pub buffer: vk::Buffer,
+    pub memory: vk::DeviceMemory,
+    pub pointer: *mut u8,
+}
+
+// The mapped pointer is only used under the global state lock, one thread at a time.
+unsafe impl Send for HostBuffer {}
+
+impl HostBuffer {
+    pub unsafe fn new(
+        device: &ash::Device,
+        memory_properties: &vk::PhysicalDeviceMemoryProperties,
+        size: u64,
+    ) -> Result<HostBuffer, String> {
+        let buffer = device
+            .create_buffer(&vk::BufferCreateInfo::default().size(size).usage(vk::BufferUsageFlags::TRANSFER_SRC), None)
+            .map_err(describe)?;
+        let requirements = device.get_buffer_memory_requirements(buffer);
+        let wanted = vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT;
+        let memory_type = (0..memory_properties.memory_type_count).find(|&candidate| {
+            requirements.memory_type_bits & (1 << candidate) != 0
+                && memory_properties.memory_types[candidate as usize].property_flags.contains(wanted)
+        });
+        let Some(memory_type) = memory_type else {
+            device.destroy_buffer(buffer, None);
+            return Err("no host visible memory".into());
+        };
+        let memory = match device.allocate_memory(
+            &vk::MemoryAllocateInfo::default().allocation_size(requirements.size).memory_type_index(memory_type),
+            None,
+        ) {
+            Ok(memory) => memory,
+            Err(error) => {
+                device.destroy_buffer(buffer, None);
+                return Err(describe(error));
+            }
+        };
+        let mapped = device
+            .bind_buffer_memory(buffer, memory, 0)
+            .and_then(|_| device.map_memory(memory, 0, vk::WHOLE_SIZE, vk::MemoryMapFlags::empty()));
+        match mapped {
+            Ok(pointer) => Ok(HostBuffer { buffer, memory, pointer: pointer as *mut u8 }),
+            Err(error) => {
+                device.destroy_buffer(buffer, None);
+                device.free_memory(memory, None);
+                Err(describe(error))
+            }
+        }
+    }
+
+    pub unsafe fn destroy(self, device: &ash::Device) {
+        device.unmap_memory(self.memory);
+        device.destroy_buffer(self.buffer, None);
+        device.free_memory(self.memory, None);
+    }
+}
+
 pub struct Store {
+    overlay: Option<OverlayBuffer>,
     pub id: u64,
     pool: vk::CommandPool,
     memory: Vec<vk::DeviceMemory>,
@@ -73,6 +152,7 @@ impl Store {
         static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let mut store = Store {
             id: NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            overlay: None,
             pool,
             memory: Vec::new(),
             slots: Vec::new(),
@@ -82,6 +162,7 @@ impl Store {
             last_written: None,
             frames_copied: 0,
         };
+        store.overlay = store.create_overlay(device, memory_properties).ok();
         for _ in 0..SLOTS {
             match store.create_slot(device, memory_properties) {
                 Ok(slot) => store.slots.push(slot),
@@ -92,6 +173,35 @@ impl Store {
             }
         }
         Ok(store)
+    }
+
+    unsafe fn create_overlay(
+        &mut self,
+        device: &ash::Device,
+        memory_properties: &vk::PhysicalDeviceMemoryProperties,
+    ) -> Result<OverlayBuffer, String> {
+        let host = HostBuffer::new(device, memory_properties, OVERLAY_HALF_BYTES * 2)?;
+        Ok(OverlayBuffer {
+            buffer: host.buffer, memory: host.memory, mapped: MappedBytes(host.pointer), active: 0, width: 0, height: 0, visible: false,
+        })
+    }
+
+    /// Replaces the strip drawn on the next frames.
+    pub unsafe fn set_overlay(&mut self, bitmap: &crate::overlay::Bitmap) {
+        let Some(overlay) = self.overlay.as_mut() else { return };
+        let next = 1 - overlay.active;
+        let target = overlay.mapped.0.add(next * OVERLAY_HALF_BYTES as usize);
+        std::ptr::copy_nonoverlapping(bitmap.bgra.as_ptr(), target, bitmap.bgra.len());
+        overlay.active = next;
+        overlay.width = bitmap.width;
+        overlay.height = bitmap.height;
+        overlay.visible = true;
+    }
+
+    pub fn hide_overlay(&mut self) {
+        if let Some(overlay) = self.overlay.as_mut() {
+            overlay.visible = false;
+        }
     }
 
     unsafe fn create_slot(
@@ -174,6 +284,7 @@ impl Store {
         queue: vk::Queue,
         sources: &[Source; INPUTS],
         wait: &[vk::Semaphore],
+        overlay_target: Option<vk::Image>,
     ) -> Result<vk::Semaphore, String> {
         let index = self.next;
         let slot = &mut self.slots[index];
@@ -222,6 +333,13 @@ impl Store {
                 vk::AccessFlags::empty(), vk::AccessFlags::TRANSFER_WRITE,
             ));
         }
+        let overlay_target = overlay_target.filter(|_| self.overlay.as_ref().is_some_and(|overlay| overlay.visible));
+        if let Some(target) = overlay_target {
+            before.push(barrier(
+                target, vk::Format::B8G8R8A8_UNORM, vk::ImageLayout::PRESENT_SRC_KHR,
+                vk::ImageLayout::TRANSFER_DST_OPTIMAL, vk::AccessFlags::MEMORY_WRITE, vk::AccessFlags::TRANSFER_WRITE,
+            ));
+        }
         device.cmd_pipeline_barrier(
             command_buffer, vk::PipelineStageFlags::ALL_COMMANDS, vk::PipelineStageFlags::TRANSFER,
             vk::DependencyFlags::empty(), &[], &[], &before,
@@ -240,6 +358,24 @@ impl Store {
         }
 
         let mut after = Vec::new();
+        if let (Some(target), Some(overlay)) = (overlay_target, self.overlay.as_ref()) {
+            let region = vk::BufferImageCopy::default()
+                .buffer_offset(overlay.active as u64 * OVERLAY_HALF_BYTES)
+                .buffer_row_length(overlay.width)
+                .buffer_image_height(overlay.height)
+                .image_subresource(
+                    vk::ImageSubresourceLayers::default().aspect_mask(vk::ImageAspectFlags::COLOR).layer_count(1),
+                )
+                .image_offset(vk::Offset3D { x: crate::overlay::MARGIN, y: crate::overlay::MARGIN, z: 0 })
+                .image_extent(vk::Extent3D { width: overlay.width, height: overlay.height, depth: 1 });
+            device.cmd_copy_buffer_to_image(
+                command_buffer, overlay.buffer, target, vk::ImageLayout::TRANSFER_DST_OPTIMAL, &[region],
+            );
+            after.push(barrier(
+                target, vk::Format::B8G8R8A8_UNORM, vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                vk::ImageLayout::PRESENT_SRC_KHR, vk::AccessFlags::TRANSFER_WRITE, vk::AccessFlags::MEMORY_READ,
+            ));
+        }
         for input in 0..INPUTS {
             let format = self.formats[input];
             after.push(barrier(
@@ -274,6 +410,11 @@ impl Store {
     }
 
     pub unsafe fn destroy(&mut self, device: &ash::Device) {
+        if let Some(overlay) = self.overlay.take() {
+            device.unmap_memory(overlay.memory);
+            device.destroy_buffer(overlay.buffer, None);
+            device.free_memory(overlay.memory, None);
+        }
         for slot in &self.slots {
             device.destroy_fence(slot.fence, None);
             device.destroy_semaphore(slot.semaphore, None);

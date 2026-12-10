@@ -1,0 +1,73 @@
+#version 450
+
+// Moves every current-frame pixel to its place at time t along its own velocity and keeps,
+// per output cell, the nearest surface (reverse-Z: larger depth wins). The winner is packed
+// as a key (12 depth bits << 20 | pixel index + 1) so one atomicMax resolves collisions.
+// Silhouette pixels whose colour belongs to a neighbouring surface are skipped.
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uPrevious;
+layout(set = 0, binding = 1) uniform sampler2D uCurrent;
+layout(set = 0, binding = 2) uniform sampler2D uVelocity;
+layout(set = 0, binding = 3) uniform sampler2D uDepthPrevious;
+layout(set = 0, binding = 4) uniform sampler2D uDepthCurrent;
+layout(set = 0, binding = 5, std430) buffer Keys {
+    uint keys[];
+};
+
+layout(push_constant) uniform Params {
+    ivec2 size;
+    float t;
+    float edgeThreshold;
+    float edgeConsistency;
+    float occlusionLow;
+} params;
+
+float relativeDifference(float first, float second) {
+    return abs(first - second) / max(max(first, second), 1e-7);
+}
+
+void main() {
+    const ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(pixel, params.size))) {
+        return;
+    }
+    const vec2 inverseSize = 1.0 / vec2(params.size);
+    const vec2 velocity = texelFetch(uVelocity, pixel, 0).rg;
+    const vec3 current = texelFetch(uCurrent, pixel, 0).rgb;
+    const float depth = texelFetch(uDepthCurrent, pixel, 0).r;
+
+    const vec2 previousPosition = vec2(pixel) + velocity;
+    const vec3 previousColour = texture(uPrevious, (previousPosition + 0.5) * inverseSize).rgb;
+    const float previousDepth = texture(uDepthPrevious, (previousPosition + 0.5) * inverseSize).r;
+    const vec3 colourDifference = abs(previousColour - current);
+    const float disagreement = max(max(colourDifference.r, colourDifference.g), colourDifference.b);
+    const float mismatch = relativeDifference(depth, previousDepth);
+
+    if (mismatch < params.occlusionLow && disagreement > params.edgeConsistency) {
+        bool edge = false;
+        for (int dy = -1; dy <= 1 && !edge; ++dy) {
+            for (int dx = -1; dx <= 1; ++dx) {
+                if (dx == 0 && dy == 0) {
+                    continue;
+                }
+                const ivec2 neighbour = pixel + ivec2(dx, dy);
+                const bool inside = all(greaterThanEqual(neighbour, ivec2(0))) && all(lessThan(neighbour, params.size));
+                const float neighbourDepth = inside ? texelFetch(uDepthCurrent, neighbour, 0).r : 0.0;
+                edge = edge || relativeDifference(neighbourDepth, depth) > params.edgeThreshold;
+            }
+        }
+        if (edge) {
+            return;
+        }
+    }
+
+    const ivec2 target = ivec2(floor(vec2(pixel) + (1.0 - params.t) * velocity + 0.5));
+    if (any(lessThan(target, ivec2(0))) || any(greaterThanEqual(target, params.size))) {
+        return;
+    }
+    const uint depthBits = (floatBitsToUint(depth) >> 19) & 0xFFFu;
+    const uint index = uint(pixel.y * params.size.x + pixel.x) + 1u;
+    atomicMax(keys[target.y * params.size.x + target.x], (depthBits << 20) | index);
+}
