@@ -89,6 +89,10 @@ def run_bench(dumps, previous, current, output, extra):
     subprocess.run(command, check=True, stdout=subprocess.DEVNULL)
 
 
+def to_grey(values):
+    return np.repeat((values * 255).astype(np.uint8)[..., None], 3, axis=2)
+
+
 def depth_layers(dumps, number):
     depth = np.fromfile(dump(dumps, number, "copy_depth"), np.float32).reshape(HEIGHT, WIDTH)
     nearness = np.log1p(depth * 1000.0)
@@ -96,8 +100,7 @@ def depth_layers(dumps, number):
     relief = np.clip((nearness - low) / max(high - low, 1e-6), 0.0, 1.0)
     gradient_y, gradient_x = np.gradient(relief)
     edges = np.clip(np.hypot(gradient_x, gradient_y) * 24.0, 0.0, 1.0)
-    grey = lambda values: np.repeat((values * 255).astype(np.uint8)[..., None], 3, axis=2)
-    return {"depth": grey(relief), "edges": grey(edges)}
+    return {"depth": to_grey(relief), "edges": to_grey(edges)}
 
 
 def main():
