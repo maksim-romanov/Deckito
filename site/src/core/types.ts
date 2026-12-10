@@ -24,6 +24,7 @@ export interface SceneCatalog {
   firstId: string;
   base: string;
   poster: string;
+  version: string;
 }
 
 export interface Position {

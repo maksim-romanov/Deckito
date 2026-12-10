@@ -6,5 +6,8 @@ export default defineConfig({
   output: "static",
   compressHTML: true,
   build: { inlineStylesheets: "always" },
-  vite: { build: { assetsInlineLimit: 0 } },
+  vite: {
+    build: { assetsInlineLimit: 0 },
+    define: { __BUILD_ID__: JSON.stringify((process.env.GITHUB_SHA ?? "dev").slice(0, 8)) },
+  },
 });

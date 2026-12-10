@@ -6,20 +6,37 @@ import Base from "../layouts/Base.astro";
 
 const base = import.meta.env.BASE_URL.replace(/\/$/, "");
 const catalog = sceneCatalog(base);
+const title = "Deckito: 30 real frames, 90 on screen";
+const description =
+  "Frame generation for the Steam Deck OLED. Drag the divider and see Red Dead Redemption 2 at 30 and at 90 frames per second.";
+const canonical = new URL(`${base}/`, Astro.site).href;
+const preview = new URL(`${base}/og.jpg`, Astro.site).href;
 const screens = [
   { id: "compare", label: "Compare" },
   { id: "layers", label: "Layers" },
 ];
 ---
 <Base
-  title="Deckito: 30 real frames, 90 on screen"
-  description="Frame generation for the Steam Deck OLED. Drag the divider and see Red Dead Redemption 2 at 30 and at 90 frames per second."
+  title={title}
+  description={description}
   catalog={catalog}
   screens={screens}
 >
   <Fragment slot="head">
+    <link rel="canonical" href={canonical} />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonical} />
+    <meta property="og:image" content={preview} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:image" content={preview} />
+    <meta name="theme-color" content="#0b0c0e" />
+    <link rel="icon" href={`${base}/favicon.svg`} type="image/svg+xml" />
     <link rel="preload" as="image" href={catalog.poster} fetchpriority="high" />
-    <link rel="preload" as="fetch" crossorigin="anonymous" href={`${base}/scenes/${catalog.firstId}.json`} />
+    <link rel="preload" as="fetch" crossorigin="anonymous" href={`${base}/scenes/${catalog.firstId}.json?v=${catalog.version}`} />
   </Fragment>
   <ComparePlayer poster={catalog.poster} />
   <LayerStack />

@@ -9,7 +9,7 @@ const loaded = new Map<string, Promise<Scene>>();
 function loadScene(id: string): Promise<Scene> {
   let pending = loaded.get(id);
   if (!pending) {
-    pending = fetch(`${catalog.base}/scenes/${id}.json`)
+    pending = fetch(`${catalog.base}/scenes/${id}.json?v=${catalog.version}`)
       .then((response) => {
         if (!response.ok) throw new Error(String(response.status));
         return response.json() as Promise<SceneData>;

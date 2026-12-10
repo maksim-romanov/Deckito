@@ -46,5 +46,5 @@ export function sceneCatalog(base: string): SceneCatalog {
   if (!first) throw new Error("no scenes in src/scenes");
   const poster = sceneData(first.id).real[0];
   if (poster === undefined) throw new Error(`scene ${first.id} has no frames`);
-  return { scenes, firstId: first.id, base, poster };
+  return { scenes, firstId: first.id, base, poster, version: __BUILD_ID__ };
 }
