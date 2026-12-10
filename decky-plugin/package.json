@@ -1,13 +1,16 @@
 {
-  "name": "deck-framegen-control",
+  "name": "deckito-control",
   "version": "0.1.0-alpha.1",
-  "description": "Decky panel for the deck-framegen Vulkan layer",
+  "description": "Decky panel for the Deckito Vulkan layer",
   "type": "module",
   "scripts": {
-    "build": "rollup -c"
+    "build": "rollup -c",
+    "lint": "biome check .",
+    "format": "biome check --write ."
   },
   "license": "MIT",
   "devDependencies": {
+    "@biomejs/biome": "2.6.10",
     "@decky/rollup": "^1.0.2",
     "@decky/ui": "^4.11.0",
     "@rollup/rollup-linux-x64-musl": "^4.53.3",
@@ -23,6 +26,11 @@
     "tslib": "^2.7.0"
   },
   "pnpm": {
-    "peerDependencyRules": { "ignoreMissing": ["react", "react-dom"] }
+    "peerDependencyRules": {
+      "ignoreMissing": [
+        "react",
+        "react-dom"
+      ]
+    }
   }
 }

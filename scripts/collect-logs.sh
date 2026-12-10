@@ -1,21 +1,30 @@
 #!/bin/bash
-# Bundles the newest game session log, the profile and system versions for a bug report.
-# Run on the Deck after the problem happened. Writes ~/deck-framegen-report.tar.gz.
+# Bundles the newest game session log, panic.log, the profile and system versions for a bug report.
+# Run on the Deck after the problem happened. Writes ~/deckito-report.tar.gz.
 set -euo pipefail
 
 config="${XDG_CONFIG_HOME:-$HOME/.config}"
 work="$(mktemp -d)"
-report="$work/deck-framegen-report"
+trap 'rm -rf "$work"' EXIT
+user="$(id -un)"
+report="$work/deckito-report"
 mkdir -p "$report"
 
 logs="${XDG_STATE_HOME:-$HOME/.local/state}/deck-framegen/logs"
-for dir in $(ls -td "$logs"/*/ 2>/dev/null); do
-  if grep -aq 'process=' "$dir/layer.log" 2>/dev/null && ! grep -aq 'process=CrGpuMain\|process=steamwebhelper' "$dir/layer.log"; then
-    mkdir -p "$report/session"
-    cp "$dir"/*.log "$report/session/" 2>/dev/null || true
-    break
+newest=""
+for dir in "$logs"/*/; do
+  [ -f "$dir/layer.log" ] || continue
+  grep -aq 'process=' "$dir/layer.log" || continue
+  ! grep -aq 'process=CrGpuMain\|process=steamwebhelper' "$dir/layer.log" || continue
+  if [ -z "$newest" ] || [ "$dir/layer.log" -nt "$newest/layer.log" ]; then
+    newest="$dir"
   fi
 done
+if [ -n "$newest" ]; then
+  mkdir -p "$report/session"
+  cp "$newest"/*.log "$report/session/" 2>/dev/null || true
+fi
+[ -f "$logs/panic.log" ] && tail -n 200 "$logs/panic.log" > "$report/panic.log"
 cp -r "$config/deck-framegen/profiles" "$report/profiles" 2>/dev/null || true
 {
   echo "date: $(date -Is)"
@@ -25,6 +34,9 @@ cp -r "$config/deck-framegen/profiles" "$report/profiles" 2>/dev/null || true
   echo "layer manifest:"; cat "${XDG_DATA_HOME:-$HOME/.local/share}/vulkan/implicit_layer.d/VkLayer_DECKFG_framegen.json" 2>/dev/null || echo missing
 } > "$report/system.txt"
 
-tar -C "$work" -czf "$HOME/deck-framegen-report.tar.gz" deck-framegen-report
+find "$report" -type f -exec sed -i "s|$HOME|~|g; s/\b$user\b/user/g" {} +
+tar -C "$work" -czf "$work/report.tar.gz" deckito-report
+chmod 600 "$work/report.tar.gz"
+mv -f "$work/report.tar.gz" "$HOME/deckito-report.tar.gz"
 rm -rf "$work"
-echo "wrote $HOME/deck-framegen-report.tar.gz (check it for anything private before sharing)"
+echo "wrote $HOME/deckito-report.tar.gz (paths and user name are redacted; check it before sharing)"

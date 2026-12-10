@@ -5,8 +5,29 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - run: cargo test --workspace
+      - run: rustup toolchain install
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+  shaders:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y glslang-tools
+      - run: sh crates/fg-gpu/shaders/build.sh
+      - run: git diff --exit-code -- crates/fg-gpu/shaders
+  shell:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: shellcheck scripts/*.sh
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uvx ruff format --check .
+      - run: uvx ruff check .
   plugin:
     runs-on: ubuntu-latest
     steps:
@@ -15,9 +36,12 @@ jobs:
         with: { version: 9 }
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: pnpm, cache-dependency-path: decky-plugin/pnpm-lock.yaml }
-      - uses: actions/setup-python@v5
-        with: { python-version: "3.12" }
-      - run: pip install pytest
-      - run: python -m pytest decky-plugin/tests
-      - run: pnpm install --frozen-lockfile && pnpm build
+      - uses: astral-sh/setup-uv@v5
+      - run: uvx --with pytest pytest tests -q
+        working-directory: decky-plugin
+      - run: pnpm install --frozen-lockfile
+        working-directory: decky-plugin
+      - run: pnpm lint
+        working-directory: decky-plugin
+      - run: pnpm build
         working-directory: decky-plugin

@@ -5,8 +5,8 @@ use ash::vk::Handle;
 use std::time::Duration;
 
 use crate::guard;
-use crate::present::presenter;
 use crate::registry::*;
+use crate::schedule::presenter;
 use crate::state::*;
 
 const FLUSH_TIMEOUT: Duration = Duration::from_millis(500);
@@ -14,7 +14,9 @@ const FLUSH_TIMEOUT: Duration = Duration::from_millis(500);
 /// Runs every queued present now and waits until the presenter thread is idle.
 pub(crate) fn flush_presents() {
     guard::observe(|| {
-        presenter().flush(FLUSH_TIMEOUT);
+        if !presenter().flush(FLUSH_TIMEOUT) {
+            lock().append("layer.log", "presenter did not go idle in time before a destroy\n");
+        }
     });
 }
 
@@ -31,6 +33,7 @@ pub(crate) unsafe extern "system" fn destroy_swapchain(
         let mut state = lock();
         state.swapchains.remove(&swapchain.as_raw());
         state.extended_swapchains.remove(&swapchain.as_raw());
+        state.swapchain_factors.remove(&swapchain.as_raw());
     });
     destroy(device, swapchain, allocator);
 }
@@ -70,7 +73,10 @@ unsafe fn release_device_resources(key: usize) {
     }
 }
 
-pub(crate) unsafe extern "system" fn destroy_instance(instance: vk::Instance, allocator: *const vk::AllocationCallbacks<'_>) {
+pub(crate) unsafe extern "system" fn destroy_instance(
+    instance: vk::Instance,
+    allocator: *const vk::AllocationCallbacks<'_>,
+) {
     let key = dispatch_key(instance.as_raw());
     let next = lock().instances.get(&key).map(|data| data.get_instance_proc_addr);
     let destroy = next

@@ -50,7 +50,7 @@ pub(crate) fn render(lines: &[String]) -> Bitmap {
     let width = (PADDING * 2 * SCALE + (columns * 6).saturating_sub(1) * SCALE).clamp(1, MAX_WIDTH);
     let height = (PADDING * 2 * SCALE + (lines.len() as u32 * 8).saturating_sub(1) * SCALE).clamp(1, MAX_HEIGHT);
     let mut bgra = vec![0u8; (width * height * 4) as usize];
-    for pixel in bgra.chunks_exact_mut(4) {
+    for pixel in bgra.as_chunks_mut::<4>().0 {
         pixel[3] = 255;
     }
     for (row, line) in lines.iter().enumerate() {
@@ -88,7 +88,11 @@ pub(crate) static SHOWN_EMA_MICROS: AtomicU64 = AtomicU64::new(0);
 /// Exponential average of an interval, weight 1/10 for the newest sample.
 pub(crate) fn fold_interval(average: &AtomicU64, micros: u64) {
     let current = average.load(Ordering::Relaxed);
-    let next = if current == 0 { micros } else { (current * 9 + micros) / 10 };
+    let next = if current == 0 {
+        micros
+    } else {
+        (current * 9 + micros) / 10
+    };
     average.store(next, Ordering::Relaxed);
 }
 
@@ -121,7 +125,13 @@ mod tests {
         let bitmap = render(&lines(45, 90));
         assert_eq!(bitmap.bgra.len(), (bitmap.width * bitmap.height * 4) as usize);
         assert_eq!(&bitmap.bgra[..4], &[0, 0, 0, 255]);
-        let white = bitmap.bgra.chunks_exact(4).filter(|pixel| pixel[0] == 255).count();
+        let white = bitmap
+            .bgra
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|pixel| pixel[0] == 255)
+            .count();
         assert!(white > 100, "text pixels: {white}");
         assert!(bitmap.width <= MAX_WIDTH && bitmap.height <= MAX_HEIGHT);
     }

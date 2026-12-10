@@ -148,3 +148,13 @@ Open: why gamescope displays only ~half of the extra commits; candidates are `VK
 - Lower treeQuality (Low), lodScale 0.60, grassLod 0.30-0.60 added about 5 fps in dense forest; grassLod 0.30 showed grass popping under the feet, 0.60 is the compromise.
 - ssao Low plus negative ped/vehicle LodBias produced visible noise on generated frames; reverted.
 - vm.page-cluster 0 / swappiness 150 / watermark_scale_factor 125 and pinning the Rockstar helpers to one thread did not change the fps.
+
+### Triple generation and pacing, 2026-12-10
+
+- ×3 (`generated_frames = 2`) at 30 real fps: shown 90/s, generation 3.7 ms GPU per pair, CPU 0.33 ms per frame. `real_fps_limit = 30` is needed: with ~34 real fps the queue overflowed and 37% of frames were degraded (2.2% with the cap).
+- Presents were timed from the arrival of the real frame, but the hook then spent 10-18 ms generating and waiting for images, so each real frame had one 22 ms and one near-zero shown interval (over 16 ms: ~590 of 600). Spacing the presents by one slot (`interval / (N+1)`): p95 shown interval 21 -> 12-14 ms, lateness p95 10 -> 1-3 ms.
+- The latest layer build with the automatic gap froze the game twice (presenter thread stuck in a GPU wait, `shown=0`); the previous build with `min_present_gap_micros = 11100` in the profile ran 20000 frames. Cause not found; the default is now a constant 11100 us and a watchdog logs `present stuck` if a present does not return for a second.
+- Recorded frames at real speed (writer thread): turn 90-116 px/frame median motion, run 17-28, so camera turns are as fast as in the old dumps.
+- A generated frame showed a see-through copy of the character during a turn: the tap in the previous frame hit the character while the flow belonged to the sky. Fixed by hiding taps whose depth differs from the resolved surface.
+- Real fps fell from 30 to 23 on battery with 0.4 GB free RAM and 4 GB swap; play on the charger.
+

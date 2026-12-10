@@ -1,8 +1,8 @@
 use crate::registry::*;
-use std::sync::atomic::Ordering;
 use ash::vk;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
+use std::sync::atomic::Ordering;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use crate::{config, dump, generate, pacing, roles, store};
@@ -89,6 +89,7 @@ pub(crate) struct State {
     pub(crate) frame: u64,
     pub(crate) capture: bool,
     pub(crate) capture_frames: HashSet<u64>,
+    pub(crate) analysis_attempts: u32,
     pub(crate) passes: Vec<PassRecord>,
     pub(crate) open_pass: HashMap<u64, usize>,
     pub(crate) loose_dispatches: u64,
@@ -111,7 +112,10 @@ pub(crate) struct State {
     pub(crate) generate_failures: u32,
     pub(crate) generate_disabled: bool,
     pub(crate) extended_swapchains: HashSet<u64>,
+    /// How many generated frames each extended swapchain was given the images for.
+    pub(crate) swapchain_factors: HashMap<u64, crate::pacing::Factor>,
     pub(crate) pacer: Option<pacing::Pacer>,
+    pub(crate) filler: Option<crate::fill::FillPlanner>,
     pub(crate) limiter: pacing::FrameLimiter,
 }
 
@@ -164,9 +168,11 @@ pub(crate) fn is_depth_format(format: vk::Format) -> bool {
 
 /// `$DECKFG_OUT`, or `~/.local/state/deck-framegen/logs`. No home directory means no logs.
 pub(crate) fn log_base() -> Option<String> {
-    std::env::var("DECKFG_OUT")
-        .ok()
-        .or_else(|| std::env::var("HOME").ok().map(|home| format!("{home}/.local/state/deck-framegen/logs")))
+    std::env::var("DECKFG_OUT").ok().or_else(|| {
+        std::env::var("HOME")
+            .ok()
+            .map(|home| format!("{home}/.local/state/deck-framegen/logs"))
+    })
 }
 
 pub(crate) fn create_private_directory(path: &str) {
@@ -186,12 +192,8 @@ impl State {
     }
 
     pub(crate) fn append(&mut self, file: &str, text: &str) {
-        use std::io::Write;
         let Some(directory) = self.directory() else { return };
-        let path = format!("{directory}/{file}");
-        if let Ok(mut handle) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-            let _ = handle.write_all(text.as_bytes());
-        }
+        crate::logger::append(format!("{directory}/{file}"), text);
     }
 
     pub(crate) fn describe_view(&self, view: u64) -> String {
@@ -201,21 +203,50 @@ impl State {
         match self.images.get(&view_info.image) {
             Some(image) => format!(
                 "img#{} {:?} {}x{} mips={} layers={} samples={:?} viewfmt={:?} usage={:?}",
-                image.serial, image.format, image.extent.width, image.extent.height,
-                image.mip_levels, image.array_layers, image.samples, view_info.format, image.usage,
+                image.serial,
+                image.format,
+                image.extent.width,
+                image.extent.height,
+                image.mip_levels,
+                image.array_layers,
+                image.samples,
+                view_info.format,
+                image.usage,
             ),
-            None => format!("view#{view:x} -> image#{:x} (not created here, e.g. swapchain)", view_info.image),
+            None => format!(
+                "view#{view:x} -> image#{:x} (not created here, e.g. swapchain)",
+                view_info.image
+            ),
         }
     }
 
     pub(crate) fn role_for(&self, index: usize, view: u64) -> String {
-        let depth = self.views.get(&view).map(|info| is_depth_format(info.format)).unwrap_or(false);
-        if depth { format!("A{index}(depth)") } else { format!("A{index}") }
+        let depth = self
+            .views
+            .get(&view)
+            .map(|info| is_depth_format(info.format))
+            .unwrap_or(false);
+        if depth {
+            format!("A{index}(depth)")
+        } else {
+            format!("A{index}")
+        }
     }
 
-    pub(crate) fn open_pass(&mut self, command_buffer: u64, kind: &'static str, area: vk::Extent2D, attachments: Vec<Attachment>) {
+    pub(crate) fn open_pass(
+        &mut self,
+        command_buffer: u64,
+        kind: &'static str,
+        area: vk::Extent2D,
+        attachments: Vec<Attachment>,
+    ) {
         self.passes.push(PassRecord {
-            kind, width: area.width, height: area.height, attachments, draws: 0, dispatches: 0,
+            kind,
+            width: area.width,
+            height: area.height,
+            attachments,
+            draws: 0,
+            dispatches: 0,
         });
         let index = self.passes.len() - 1;
         self.open_pass.insert(command_buffer, index);
@@ -223,17 +254,29 @@ impl State {
 
     pub(crate) fn write_frame_report(&mut self) {
         let mut report = String::new();
-        let _ = writeln!(report, "frame {}  passes {}  dispatches outside passes {}",
-            self.frame, self.passes.len(), self.loose_dispatches);
+        let _ = writeln!(
+            report,
+            "frame {}  passes {}  dispatches outside passes {}",
+            self.frame,
+            self.passes.len(),
+            self.loose_dispatches
+        );
         for (index, pass) in self.passes.iter().enumerate() {
-            let _ = writeln!(report, "pass {index:3} {} area={}x{} draws={} dispatches={}",
-                pass.kind, pass.width, pass.height, pass.draws, pass.dispatches);
+            let _ = writeln!(
+                report,
+                "pass {index:3} {} area={}x{} draws={} dispatches={}",
+                pass.kind, pass.width, pass.height, pass.draws, pass.dispatches
+            );
             for attachment in &pass.attachments {
-                let _ = writeln!(report, "     {} {}", attachment.role, self.describe_view(attachment.view));
+                let _ = writeln!(
+                    report,
+                    "     {} {}",
+                    attachment.role,
+                    self.describe_view(attachment.view)
+                );
             }
         }
         let file = format!("frame-{:06}.txt", self.frame);
         self.append(&file, &report);
     }
 }
-

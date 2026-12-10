@@ -28,11 +28,10 @@ interface SteamApps {
   SetShortcutLaunchOptions?: (appId: number, options: string) => void;
 }
 
-const steamApps = function (): SteamApps | undefined {
-  return (globalThis as { SteamClient?: { Apps?: SteamApps } }).SteamClient?.Apps;
-};
+const steamApps = (): SteamApps | undefined =>
+  (globalThis as { SteamClient?: { Apps?: SteamApps } }).SteamClient?.Apps;
 
-export const isSteamLaunchOptionApiAvailable = function (): boolean {
+export const isSteamLaunchOptionApiAvailable = (): boolean => {
   const apps = steamApps();
   return (
     typeof apps?.RegisterForAppDetails === "function" &&
@@ -41,8 +40,10 @@ export const isSteamLaunchOptionApiAvailable = function (): boolean {
   );
 };
 
-export const getInstalledGames = function (): InstalledGame[] {
-  const store = (globalThis as { collectionStore?: { localGamesCollection?: { allApps?: AppOverview[] } } }).collectionStore;
+export const getInstalledGames = (): InstalledGame[] => {
+  const store = (
+    globalThis as { collectionStore?: { localGamesCollection?: { allApps?: AppOverview[] } } }
+  ).collectionStore;
   const games = new Map<number, InstalledGame & { sortKey: string }>();
   for (const app of store?.localGamesCollection?.allApps ?? []) {
     const appId = Number(app?.appid);
@@ -50,22 +51,31 @@ export const getInstalledGames = function (): InstalledGame[] {
     const isShortcut = app.app_type === APP_TYPE_SHORTCUT;
     if (!isShortcut && app.app_type !== undefined && app.app_type !== APP_TYPE_GAME) continue;
     const name = app.display_name?.trim() || String(appId);
-    games.set(appId, { appId, name, isShortcut, sortKey: (app.sort_as || name).toLocaleLowerCase() });
+    games.set(appId, {
+      appId,
+      name,
+      isShortcut,
+      sortKey: (app.sort_as || name).toLocaleLowerCase(),
+    });
   }
   return [...games.values()]
     .sort((left, right) => left.sortKey.localeCompare(right.sortKey))
     .map(({ appId, name, isShortcut }) => ({ appId, name, isShortcut }));
 };
 
-export const filterGames = function (games: InstalledGame[], query: string): InstalledGame[] {
+export const filterGames = (games: InstalledGame[], query: string): InstalledGame[] => {
   const needle = query.trim().toLocaleLowerCase();
   return needle ? games.filter((game) => game.name.toLocaleLowerCase().includes(needle)) : games;
 };
 
 /** Reports the game's launch options now and after every change until stopped. Replies without the string are ignored so a later write never starts from an empty guess. */
-export const watchLaunchOptions = function (game: InstalledGame, onOptions: (options: string) => void): () => void {
+export const watchLaunchOptions = (
+  game: InstalledGame,
+  onOptions: (options: string) => void,
+): (() => void) => {
   const apps = steamApps();
-  if (typeof apps?.RegisterForAppDetails !== "function") throw new Error("Steam app details are unavailable");
+  if (typeof apps?.RegisterForAppDetails !== "function")
+    throw new Error("Steam app details are unavailable");
   let active = true;
   const registration = apps.RegisterForAppDetails(game.appId, (details) => {
     const options = game.isShortcut ? details?.strShortcutLaunchOptions : details?.strLaunchOptions;
@@ -77,7 +87,7 @@ export const watchLaunchOptions = function (game: InstalledGame, onOptions: (opt
   };
 };
 
-export const writeLaunchOptions = function (game: InstalledGame, options: string): void {
+export const writeLaunchOptions = (game: InstalledGame, options: string): void => {
   const apps = steamApps();
   const setter = game.isShortcut ? apps?.SetShortcutLaunchOptions : apps?.SetAppLaunchOptions;
   if (typeof setter !== "function") throw new Error("Steam launch options cannot be changed");

@@ -49,9 +49,26 @@ struct Readback {
 
 unsafe fn find_memory_type(memory: &vk::PhysicalDeviceMemoryProperties, bits: u32) -> Option<u32> {
     let wanted = vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT;
-    (0..memory.memory_type_count).find(|&index| {
-        bits & (1 << index) != 0 && memory.memory_types[index as usize].property_flags.contains(wanted)
-    })
+    (0..memory.memory_type_count)
+        .find(|&index| bits & (1 << index) != 0 && memory.memory_types[index as usize].property_flags.contains(wanted))
+}
+
+/// Hands the bytes to a writer thread, so the game does not wait for the disk and a burst of
+/// frames is captured close to real speed; the files appear a few seconds after the burst.
+fn write_later(path: String, bytes: Vec<u8>) {
+    static WRITER: std::sync::OnceLock<std::sync::mpsc::Sender<(String, Vec<u8>)>> = std::sync::OnceLock::new();
+    let sender = WRITER.get_or_init(|| {
+        let (sender, receiver) = std::sync::mpsc::channel::<(String, Vec<u8>)>();
+        let _ = std::thread::Builder::new()
+            .name("deckfg-dump-writer".into())
+            .spawn(move || {
+                for (path, bytes) in receiver {
+                    let _ = std::fs::write(path, bytes);
+                }
+            });
+        sender
+    });
+    let _ = sender.send((path, bytes));
 }
 
 pub unsafe fn capture(
@@ -71,7 +88,9 @@ pub unsafe fn capture(
         let size = target.width as u64 * target.height as u64 * texel_size(target.format).unwrap_or(0);
         let buffer = device
             .create_buffer(
-                &vk::BufferCreateInfo::default().size(size).usage(vk::BufferUsageFlags::TRANSFER_DST),
+                &vk::BufferCreateInfo::default()
+                    .size(size)
+                    .usage(vk::BufferUsageFlags::TRANSFER_DST),
                 None,
             )
             .map_err(describe)?;
@@ -150,10 +169,18 @@ pub unsafe fn capture(
         let copy = vk::BufferImageCopy::default()
             .image_subresource(
                 vk::ImageSubresourceLayers::default()
-                    .aspect_mask(if depth { vk::ImageAspectFlags::DEPTH } else { vk::ImageAspectFlags::COLOR })
+                    .aspect_mask(if depth {
+                        vk::ImageAspectFlags::DEPTH
+                    } else {
+                        vk::ImageAspectFlags::COLOR
+                    })
                     .layer_count(1),
             )
-            .image_extent(vk::Extent3D { width: target.width, height: target.height, depth: 1 });
+            .image_extent(vk::Extent3D {
+                width: target.width,
+                height: target.height,
+                depth: 1,
+            });
         device.cmd_copy_image_to_buffer(
             command_buffer,
             target.image,
@@ -178,12 +205,16 @@ pub unsafe fn capture(
     }
     device.end_command_buffer(command_buffer).map_err(describe)?;
 
-    let fence = device.create_fence(&vk::FenceCreateInfo::default(), None).map_err(describe)?;
+    let fence = device
+        .create_fence(&vk::FenceCreateInfo::default(), None)
+        .map_err(describe)?;
     let buffers = [command_buffer];
     device
         .queue_submit(queue, &[vk::SubmitInfo::default().command_buffers(&buffers)], fence)
         .map_err(describe)?;
-    device.wait_for_fences(&[fence], true, 10_000_000_000).map_err(describe)?;
+    device
+        .wait_for_fences(&[fence], true, 10_000_000_000)
+        .map_err(describe)?;
 
     let mut index = String::new();
     for (target, readback) in targets.iter().zip(&readbacks) {
@@ -192,7 +223,7 @@ pub unsafe fn capture(
             .map_err(describe)?;
         let bytes = std::slice::from_raw_parts(pointer as *const u8, readback.size as usize);
         let file = format!("dump-{frame:06}-{}.raw", target.name);
-        let _ = std::fs::write(format!("{directory}/{file}"), bytes);
+        write_later(format!("{directory}/{file}"), bytes.to_vec());
         device.unmap_memory(readback.memory);
         index.push_str(&format!(
             "{file} format={:?} {}x{} layout_assumed={:?}\n",

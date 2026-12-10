@@ -2,7 +2,7 @@
 
 // Moves every current-frame pixel to its place at time t along its own velocity and keeps,
 // per output cell, the nearest surface (reverse-Z: larger depth wins). The winner is packed
-// as a key (12 depth bits << 20 | pixel index + 1) so one atomicMax resolves collisions.
+// as a key (12 bits of log2 depth << 20 | pixel index + 1) so one atomicMax resolves collisions.
 // Silhouette pixels whose colour belongs to a neighbouring surface are skipped.
 
 layout(local_size_x = 8, local_size_y = 8) in;
@@ -67,7 +67,7 @@ void main() {
     if (any(lessThan(target, ivec2(0))) || any(greaterThanEqual(target, params.size))) {
         return;
     }
-    const uint depthBits = (floatBitsToUint(depth) >> 19) & 0xFFFu;
+    const uint depthBits = uint(clamp((log2(max(depth, 1e-30)) + 24.0) * (4095.0 / 24.0) + 0.5, 0.0, 4095.0));
     const uint index = uint(pixel.y * params.size.x + pixel.x) + 1u;
     atomicMax(keys[target.y * params.size.x + target.x], (depthBits << 20) | index);
 }

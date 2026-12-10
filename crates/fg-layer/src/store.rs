@@ -56,20 +56,29 @@ impl HostBuffer {
         size: u64,
     ) -> Result<HostBuffer, String> {
         let buffer = device
-            .create_buffer(&vk::BufferCreateInfo::default().size(size).usage(vk::BufferUsageFlags::TRANSFER_SRC), None)
+            .create_buffer(
+                &vk::BufferCreateInfo::default()
+                    .size(size)
+                    .usage(vk::BufferUsageFlags::TRANSFER_SRC),
+                None,
+            )
             .map_err(describe)?;
         let requirements = device.get_buffer_memory_requirements(buffer);
         let wanted = vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT;
         let memory_type = (0..memory_properties.memory_type_count).find(|&candidate| {
             requirements.memory_type_bits & (1 << candidate) != 0
-                && memory_properties.memory_types[candidate as usize].property_flags.contains(wanted)
+                && memory_properties.memory_types[candidate as usize]
+                    .property_flags
+                    .contains(wanted)
         });
         let Some(memory_type) = memory_type else {
             device.destroy_buffer(buffer, None);
             return Err("no host visible memory".into());
         };
         let memory = match device.allocate_memory(
-            &vk::MemoryAllocateInfo::default().allocation_size(requirements.size).memory_type_index(memory_type),
+            &vk::MemoryAllocateInfo::default()
+                .allocation_size(requirements.size)
+                .memory_type_index(memory_type),
             None,
         ) {
             Ok(memory) => memory,
@@ -82,7 +91,11 @@ impl HostBuffer {
             .bind_buffer_memory(buffer, memory, 0)
             .and_then(|_| device.map_memory(memory, 0, vk::WHOLE_SIZE, vk::MemoryMapFlags::empty()));
         match mapped {
-            Ok(pointer) => Ok(HostBuffer { buffer, memory, pointer: pointer as *mut u8 }),
+            Ok(pointer) => Ok(HostBuffer {
+                buffer,
+                memory,
+                pointer: pointer as *mut u8,
+            }),
             Err(error) => {
                 device.destroy_buffer(buffer, None);
                 device.free_memory(memory, None);
@@ -182,7 +195,13 @@ impl Store {
     ) -> Result<OverlayBuffer, String> {
         let host = HostBuffer::new(device, memory_properties, OVERLAY_HALF_BYTES * 2)?;
         Ok(OverlayBuffer {
-            buffer: host.buffer, memory: host.memory, mapped: MappedBytes(host.pointer), active: 0, width: 0, height: 0, visible: false,
+            buffer: host.buffer,
+            memory: host.memory,
+            mapped: MappedBytes(host.pointer),
+            active: 0,
+            width: 0,
+            height: 0,
+            visible: false,
         })
     }
 
@@ -211,13 +230,18 @@ impl Store {
     ) -> Result<Slot, String> {
         let mut images = [vk::Image::null(); INPUTS];
         for (index, format) in self.formats.iter().enumerate() {
-            let usage = vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::TRANSFER_SRC | vk::ImageUsageFlags::SAMPLED;
+            let usage =
+                vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::TRANSFER_SRC | vk::ImageUsageFlags::SAMPLED;
             let image = device
                 .create_image(
                     &vk::ImageCreateInfo::default()
                         .image_type(vk::ImageType::TYPE_2D)
                         .format(*format)
-                        .extent(vk::Extent3D { width: self.extent.width, height: self.extent.height, depth: 1 })
+                        .extent(vk::Extent3D {
+                            width: self.extent.width,
+                            height: self.extent.height,
+                            depth: 1,
+                        })
                         .mip_levels(1)
                         .array_layers(1)
                         .samples(vk::SampleCountFlags::TYPE_1)
@@ -239,7 +263,9 @@ impl Store {
                 .ok_or_else(|| "no device local memory".to_string())?;
             let memory = device
                 .allocate_memory(
-                    &vk::MemoryAllocateInfo::default().allocation_size(requirements.size).memory_type_index(memory_type),
+                    &vk::MemoryAllocateInfo::default()
+                        .allocation_size(requirements.size)
+                        .memory_type_index(memory_type),
                     None,
                 )
                 .map_err(describe)?;
@@ -254,9 +280,19 @@ impl Store {
                     .command_buffer_count(1),
             )
             .map_err(describe)?[0];
-        let semaphore = device.create_semaphore(&vk::SemaphoreCreateInfo::default(), None).map_err(describe)?;
-        let fence = device.create_fence(&vk::FenceCreateInfo::default(), None).map_err(describe)?;
-        Ok(Slot { images, command_buffer, semaphore, fence, submitted: false })
+        let semaphore = device
+            .create_semaphore(&vk::SemaphoreCreateInfo::default(), None)
+            .map_err(describe)?;
+        let fence = device
+            .create_fence(&vk::FenceCreateInfo::default(), None)
+            .map_err(describe)?;
+        Ok(Slot {
+            images,
+            command_buffer,
+            semaphore,
+            fence,
+            submitted: false,
+        })
     }
 
     pub fn matches(&self, formats: &[vk::Format; INPUTS], extent: vk::Extent2D) -> bool {
@@ -289,7 +325,9 @@ impl Store {
         let index = self.next;
         let slot = &mut self.slots[index];
         if slot.submitted {
-            device.wait_for_fences(&[slot.fence], true, FENCE_TIMEOUT_NS).map_err(describe)?;
+            device
+                .wait_for_fences(&[slot.fence], true, FENCE_TIMEOUT_NS)
+                .map_err(describe)?;
             device.reset_fences(&[slot.fence]).map_err(describe)?;
             slot.submitted = false;
         }
@@ -302,7 +340,10 @@ impl Store {
             .map_err(describe)?;
 
         let range = |format: vk::Format| {
-            vk::ImageSubresourceRange::default().aspect_mask(aspect(format)).level_count(1).layer_count(1)
+            vk::ImageSubresourceRange::default()
+                .aspect_mask(aspect(format))
+                .level_count(1)
+                .layer_count(1)
         };
         let barrier = |image: vk::Image,
                        format: vk::Format,
@@ -325,35 +366,62 @@ impl Store {
         for input in 0..INPUTS {
             let format = self.formats[input];
             before.push(barrier(
-                sources[input].image, format, sources[input].layout, vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
-                vk::AccessFlags::MEMORY_WRITE, vk::AccessFlags::TRANSFER_READ,
+                sources[input].image,
+                format,
+                sources[input].layout,
+                vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                vk::AccessFlags::MEMORY_WRITE,
+                vk::AccessFlags::TRANSFER_READ,
             ));
             before.push(barrier(
-                slot.images[input], format, vk::ImageLayout::UNDEFINED, vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-                vk::AccessFlags::empty(), vk::AccessFlags::TRANSFER_WRITE,
+                slot.images[input],
+                format,
+                vk::ImageLayout::UNDEFINED,
+                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                vk::AccessFlags::empty(),
+                vk::AccessFlags::TRANSFER_WRITE,
             ));
         }
         let overlay_target = overlay_target.filter(|_| self.overlay.as_ref().is_some_and(|overlay| overlay.visible));
         if let Some(target) = overlay_target {
             before.push(barrier(
-                target, vk::Format::B8G8R8A8_UNORM, vk::ImageLayout::PRESENT_SRC_KHR,
-                vk::ImageLayout::TRANSFER_DST_OPTIMAL, vk::AccessFlags::MEMORY_WRITE, vk::AccessFlags::TRANSFER_WRITE,
+                target,
+                vk::Format::B8G8R8A8_UNORM,
+                vk::ImageLayout::PRESENT_SRC_KHR,
+                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                vk::AccessFlags::MEMORY_WRITE,
+                vk::AccessFlags::TRANSFER_WRITE,
             ));
         }
         device.cmd_pipeline_barrier(
-            command_buffer, vk::PipelineStageFlags::ALL_COMMANDS, vk::PipelineStageFlags::TRANSFER,
-            vk::DependencyFlags::empty(), &[], &[], &before,
+            command_buffer,
+            vk::PipelineStageFlags::ALL_COMMANDS,
+            vk::PipelineStageFlags::TRANSFER,
+            vk::DependencyFlags::empty(),
+            &[],
+            &[],
+            &before,
         );
 
         for input in 0..INPUTS {
-            let layers = vk::ImageSubresourceLayers::default().aspect_mask(aspect(self.formats[input])).layer_count(1);
+            let layers = vk::ImageSubresourceLayers::default()
+                .aspect_mask(aspect(self.formats[input]))
+                .layer_count(1);
             let region = vk::ImageCopy::default()
                 .src_subresource(layers)
                 .dst_subresource(layers)
-                .extent(vk::Extent3D { width: self.extent.width, height: self.extent.height, depth: 1 });
+                .extent(vk::Extent3D {
+                    width: self.extent.width,
+                    height: self.extent.height,
+                    depth: 1,
+                });
             device.cmd_copy_image(
-                command_buffer, sources[input].image, vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
-                slot.images[input], vk::ImageLayout::TRANSFER_DST_OPTIMAL, &[region],
+                command_buffer,
+                sources[input].image,
+                vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                slot.images[input],
+                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                &[region],
             );
         }
 
@@ -364,32 +432,63 @@ impl Store {
                 .buffer_row_length(overlay.width)
                 .buffer_image_height(overlay.height)
                 .image_subresource(
-                    vk::ImageSubresourceLayers::default().aspect_mask(vk::ImageAspectFlags::COLOR).layer_count(1),
+                    vk::ImageSubresourceLayers::default()
+                        .aspect_mask(vk::ImageAspectFlags::COLOR)
+                        .layer_count(1),
                 )
-                .image_offset(vk::Offset3D { x: crate::overlay::MARGIN, y: crate::overlay::MARGIN, z: 0 })
-                .image_extent(vk::Extent3D { width: overlay.width, height: overlay.height, depth: 1 });
+                .image_offset(vk::Offset3D {
+                    x: crate::overlay::MARGIN,
+                    y: crate::overlay::MARGIN,
+                    z: 0,
+                })
+                .image_extent(vk::Extent3D {
+                    width: overlay.width,
+                    height: overlay.height,
+                    depth: 1,
+                });
             device.cmd_copy_buffer_to_image(
-                command_buffer, overlay.buffer, target, vk::ImageLayout::TRANSFER_DST_OPTIMAL, &[region],
+                command_buffer,
+                overlay.buffer,
+                target,
+                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                &[region],
             );
             after.push(barrier(
-                target, vk::Format::B8G8R8A8_UNORM, vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-                vk::ImageLayout::PRESENT_SRC_KHR, vk::AccessFlags::TRANSFER_WRITE, vk::AccessFlags::MEMORY_READ,
+                target,
+                vk::Format::B8G8R8A8_UNORM,
+                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                vk::ImageLayout::PRESENT_SRC_KHR,
+                vk::AccessFlags::TRANSFER_WRITE,
+                vk::AccessFlags::MEMORY_READ,
             ));
         }
         for input in 0..INPUTS {
             let format = self.formats[input];
             after.push(barrier(
-                sources[input].image, format, vk::ImageLayout::TRANSFER_SRC_OPTIMAL, sources[input].layout,
-                vk::AccessFlags::TRANSFER_READ, vk::AccessFlags::MEMORY_READ | vk::AccessFlags::MEMORY_WRITE,
+                sources[input].image,
+                format,
+                vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                sources[input].layout,
+                vk::AccessFlags::TRANSFER_READ,
+                vk::AccessFlags::MEMORY_READ | vk::AccessFlags::MEMORY_WRITE,
             ));
             after.push(barrier(
-                slot.images[input], format, vk::ImageLayout::TRANSFER_DST_OPTIMAL, read_layout(format),
-                vk::AccessFlags::TRANSFER_WRITE, vk::AccessFlags::SHADER_READ | vk::AccessFlags::TRANSFER_READ,
+                slot.images[input],
+                format,
+                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                read_layout(format),
+                vk::AccessFlags::TRANSFER_WRITE,
+                vk::AccessFlags::SHADER_READ | vk::AccessFlags::TRANSFER_READ,
             ));
         }
         device.cmd_pipeline_barrier(
-            command_buffer, vk::PipelineStageFlags::TRANSFER, vk::PipelineStageFlags::ALL_COMMANDS,
-            vk::DependencyFlags::empty(), &[], &[], &after,
+            command_buffer,
+            vk::PipelineStageFlags::TRANSFER,
+            vk::PipelineStageFlags::ALL_COMMANDS,
+            vk::DependencyFlags::empty(),
+            &[],
+            &[],
+            &after,
         );
         device.end_command_buffer(command_buffer).map_err(describe)?;
 
