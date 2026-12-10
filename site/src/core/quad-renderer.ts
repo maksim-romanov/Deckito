@@ -22,6 +22,8 @@ uniform vec3 uBorder;
 uniform float uBorderMix;
 uniform vec3 uGlowColour;
 uniform float uGlow;
+uniform float uShade;
+uniform vec2 uSheen;
 in vec2 vLocal;
 out vec4 outColour;
 void main() {
@@ -29,9 +31,14 @@ void main() {
   vec2 offset = abs(vLocal) - (uSize * 0.5 - radius);
   float distance = length(max(offset, 0.0)) + min(max(offset.x, offset.y), 0.0) - radius;
   float coverage = 1.0 - smoothstep(-0.004, 0.004, distance);
-  float band = smoothstep(-0.035, -0.02, distance);
+  float band = smoothstep(-0.022, -0.012, distance);
   vec2 uv = clamp(vec2(vLocal.x / uSize.x + 0.5, 0.5 - vLocal.y / uSize.y), 0.0, 1.0);
-  vec3 colour = mix(texture(uTexture, uv).rgb, uBorder, band * uBorderMix);
+  float topLight = 0.55 + 0.45 * (0.5 - vLocal.y / uSize.y);
+  vec3 rim = mix(uBorder, vec3(1.0), 0.35) * topLight;
+  vec3 colour = mix(texture(uTexture, uv).rgb, rim, band * uBorderMix);
+  float sweep = (uv.x * 0.8 + uv.y * 0.6 - uSheen.x) * 7.0;
+  colour += vec3(0.16) * exp(-sweep * sweep) * uSheen.y * (1.0 - band);
+  colour *= uShade;
   float halo = uGlow * pow(1.0 - clamp(distance / uMargin, 0.0, 1.0), 2.2) * (1.0 - coverage);
   vec3 premultiplied = colour * coverage + uGlowColour * halo;
   float alpha = min(1.0, coverage + halo * 0.85);
@@ -39,8 +46,11 @@ void main() {
 }`;
 
 const RELIEF_MIN_AMOUNT = 0.02;
-const GRID_WIDTH = 160;
-const GRID_HEIGHT = 100;
+const GLOW_VISIBLE = 0.01;
+const EDGE_MARGIN = 0.03;
+const GRID_WIDTH = 128;
+const GRID_HEIGHT = 80;
+const GRID_STRIDE = GRID_WIDTH + 1;
 
 const RELIEF_VERTEX_SOURCE = `#version 300 es
 uniform mat4 uMvp;
@@ -49,10 +59,8 @@ uniform float uRelief;
 uniform sampler2D uDepth;
 out vec2 vUv;
 out vec3 vPosition;
-const ivec2 corners[6] = ivec2[6](ivec2(0, 0), ivec2(1, 0), ivec2(0, 1), ivec2(1, 0), ivec2(1, 1), ivec2(0, 1));
 void main() {
-  int cell = gl_VertexID / 6;
-  ivec2 corner = corners[gl_VertexID % 6] + ivec2(cell % ${GRID_WIDTH}, cell / ${GRID_WIDTH});
+  ivec2 corner = ivec2(gl_VertexID % ${GRID_STRIDE}, gl_VertexID / ${GRID_STRIDE});
   vUv = vec2(corner) / vec2(${GRID_WIDTH}.0, ${GRID_HEIGHT}.0);
   float nearness = textureLod(uDepth, vUv, 0.0).r;
   vPosition = vec3((vUv.x - 0.5) * uSize.x, (0.5 - vUv.y) * uSize.y, (nearness - 0.5) * uRelief);
@@ -72,13 +80,14 @@ void main() {
   const float radius = 0.07;
   vec2 offset = abs(vPosition.xy) - (uSize * 0.5 - radius);
   float distance = length(max(offset, 0.0)) + min(max(offset.x, offset.y), 0.0) - radius;
-  if (distance > 0.0) discard;
+  float coverage = 1.0 - smoothstep(-0.004, 0.004, distance);
+  if (coverage <= 0.0) discard;
   vec3 normal = normalize(cross(dFdx(vPosition), dFdy(vPosition)));
   float light = 0.55 + 0.45 * max(dot(normal, normalize(vec3(-0.35, 0.5, 0.8))), 0.0);
   float nearness = texture(uDepth, vUv).r;
   vec3 albedo = texture(uAlbedo, vUv).rgb;
   vec3 colour = mix(albedo, uTint * (0.35 + 0.65 * nearness), 0.4) * light;
-  outColour = vec4(colour, 1.0);
+  outColour = vec4(colour * coverage, coverage);
 }`;
 
 /** Lifts a layer out of its plane by its own depth map, so turning the card shows the scene's relief. */
@@ -96,6 +105,10 @@ export interface QuadDraw {
   border: readonly [number, number, number];
   borderMix: number;
   glow: number;
+  /** Darkens cards that are farther from the camera; 1 leaves the picture as it is. */
+  shade: number;
+  /** Position of a highlight sweeping across the card, and how strong it is. */
+  sheen: readonly [number, number];
   relief?: ReliefDraw;
 }
 
@@ -115,11 +128,17 @@ export class QuadRenderer {
   private program: WebGLProgram | null = null;
   private reliefProgram: WebGLProgram | null = null;
   private vertexArray: WebGLVertexArrayObject | null = null;
+  private gridIndices: WebGLBuffer | null = null;
+  private readonly anisotropy: { extension: EXT_texture_filter_anisotropic; level: number } | null;
   private uniforms = new Map<WebGLProgram, Map<string, WebGLUniformLocation>>();
   private readonly textures = new Map<string, WebGLTexture>();
   private readonly images = new Map<string, ImageBitmap>();
 
   constructor(private readonly gl: WebGL2RenderingContext) {
+    const extension = gl.getExtension("EXT_texture_filter_anisotropic");
+    this.anisotropy = extension
+      ? { extension, level: Math.min(8, gl.getParameter(extension.MAX_TEXTURE_MAX_ANISOTROPY_EXT) as number) }
+      : null;
     this.build();
   }
 
@@ -170,7 +189,7 @@ export class QuadRenderer {
     for (const quad of quads) {
       gl.useProgram(program);
       gl.uniform2f(this.uniform(program, "uSize"), QUAD_WIDTH, QUAD_HEIGHT);
-      gl.uniform1f(this.uniform(program, "uMargin"), GLOW_MARGIN);
+      gl.uniform1f(this.uniform(program, "uMargin"), quad.glow > GLOW_VISIBLE ? GLOW_MARGIN : EDGE_MARGIN);
       const texture = this.textures.get(quad.textureId);
       if (!texture) continue;
       gl.activeTexture(gl.TEXTURE0);
@@ -181,6 +200,8 @@ export class QuadRenderer {
       gl.uniform1f(this.uniform(program, "uBorderMix"), quad.borderMix);
       gl.uniform3f(this.uniform(program, "uGlowColour"), ...quad.border);
       gl.uniform1f(this.uniform(program, "uGlow"), quad.glow);
+      gl.uniform1f(this.uniform(program, "uShade"), quad.shade);
+      gl.uniform2f(this.uniform(program, "uSheen"), ...quad.sheen);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       if (quad.relief && quad.relief.amount > RELIEF_MIN_AMOUNT) this.drawRelief(quad, texture, quad.relief);
     }
@@ -204,7 +225,8 @@ export class QuadRenderer {
     gl.uniform2f(this.uniform(program, "uSize"), QUAD_WIDTH, QUAD_HEIGHT);
     gl.uniform1f(this.uniform(program, "uRelief"), relief.depth * relief.amount);
     gl.uniform3f(this.uniform(program, "uTint"), ...relief.tint);
-    gl.drawArrays(gl.TRIANGLES, 0, GRID_WIDTH * GRID_HEIGHT * 6);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.gridIndices);
+    gl.drawElements(gl.TRIANGLES, GRID_WIDTH * GRID_HEIGHT * 6, gl.UNSIGNED_SHORT, 0);
     gl.disable(gl.DEPTH_TEST);
   }
 
@@ -220,9 +242,29 @@ export class QuadRenderer {
     this.program = this.link(VERTEX_SOURCE, FRAGMENT_SOURCE);
     this.reliefProgram = this.link(RELIEF_VERTEX_SOURCE, RELIEF_FRAGMENT_SOURCE);
     this.vertexArray = gl.createVertexArray();
+    this.gridIndices = this.createGridIndices();
     this.uniforms = new Map();
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  }
+
+  private createGridIndices(): WebGLBuffer | null {
+    const { gl } = this;
+    const indices = new Uint16Array(GRID_WIDTH * GRID_HEIGHT * 6);
+    let offset = 0;
+    for (let row = 0; row < GRID_HEIGHT; row += 1) {
+      for (let column = 0; column < GRID_WIDTH; column += 1) {
+        const topLeft = row * GRID_STRIDE + column;
+        const bottomLeft = topLeft + GRID_STRIDE;
+        indices.set([topLeft, topLeft + 1, bottomLeft, topLeft + 1, bottomLeft + 1, bottomLeft], offset);
+        offset += 6;
+      }
+    }
+    const buffer = gl.createBuffer();
+    gl.bindVertexArray(this.vertexArray);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, buffer);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
+    return buffer;
   }
 
   private link(vertexSource: string, fragmentSource: string): WebGLProgram {
@@ -264,6 +306,9 @@ export class QuadRenderer {
     gl.generateMipmap(gl.TEXTURE_2D);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    if (this.anisotropy) {
+      gl.texParameterf(gl.TEXTURE_2D, this.anisotropy.extension.TEXTURE_MAX_ANISOTROPY_EXT, this.anisotropy.level);
+    }
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     this.textures.set(id, texture);

@@ -32,7 +32,7 @@ const { poster } = Astro.props;
         decoding="async"
       />
 
-      <p class="chip chip-left"><b data-left-title>Original</b><span data-left-meta>31 frames · 30 fps</span></p>
+      <p class="chip chip-left"><b>Original</b><span data-left-meta>31 frames · 30 fps</span></p>
       <p class="chip chip-right"><b>With Deckito</b><span data-right-meta>91 frames · 90 fps</span></p>
       <p class="chip chip-counter" data-counter>real 0</p>
 
@@ -64,10 +64,6 @@ const { poster } = Astro.props;
 
     <p class="visually-hidden" id="stage-help">Press space to pause, comma and period to step one frame, arrow keys on the handle to move it.</p>
     <div class="stage-tools">
-      <div class="segmented" role="group" aria-label="Left side shows">
-        <button type="button" data-mode="original" aria-pressed="true">Original</button>
-        <button type="button" data-mode="blend" aria-pressed="false">Plain blend</button>
-      </div>
       <p class="note" data-note hidden></p>
     </div>
 

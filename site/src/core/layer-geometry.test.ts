@@ -34,6 +34,15 @@ describe("layer poses", () => {
     expect(layerOffset(0, count, 1)).toBeCloseTo(-layerOffset(4, count, 1));
   });
 
+  it("keeps neighbouring layers in stack order when one is hovered at a wide turn", () => {
+    const hover = ones(0);
+    hover[2] = 1;
+    const turned = state({ view: { yaw: -1.2, pitch: 0.3, spread: 1 }, hover });
+    const order = drawOrder(poses(turned), ones(0));
+    expect(order.indexOf(3)).toBeGreaterThan(order.indexOf(2));
+    expect(order.indexOf(1)).toBeLessThan(order.indexOf(2));
+  });
+
   it("projects a layer facing the camera as a centred rectangle", () => {
     const { corners } = poseLayer(2, count, state(), 0.9);
     expect(corners[0][0]).toBeCloseTo(-corners[2][0]);

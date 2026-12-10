@@ -13,8 +13,6 @@ const DEFAULT_SPEED = 0.25;
 const INTRO_SWEEP_MS = 2600;
 const MAX_FRAME_GAP_SECONDS = 0.1;
 
-export type LeftMode = "original" | "blend";
-
 /**
  * The before and after view. Two canvases sit on top of each other: the real frames held at their own
  * rate underneath, the stream with the generated frames above, cut at the divider.
@@ -28,7 +26,6 @@ export class ComparePlayer {
   private readonly status: HTMLElement;
   private readonly retry: HTMLButtonElement;
   private readonly counter: HTMLElement;
-  private readonly leftTitle: HTMLElement;
   private readonly leftMeta: HTMLElement;
   private readonly rightMeta: HTMLElement;
   private readonly playButton: HTMLButtonElement;
@@ -38,7 +35,6 @@ export class ComparePlayer {
   private clock: PlaybackClock | null = null;
   private store: FrameStore | null = null;
   private stopStoreListener = (): void => {};
-  private leftMode: LeftMode = "original";
   private speed = DEFAULT_SPEED;
   private refreshRate = 0;
   private visible = false;
@@ -62,7 +58,6 @@ export class ComparePlayer {
     this.status = required(this.stage, "[data-status]");
     this.retry = required(this.stage, "[data-retry]");
     this.counter = required(this.stage, "[data-counter]");
-    this.leftTitle = required(this.stage, "[data-left-title]");
     this.leftMeta = required(this.stage, "[data-left-meta]");
     this.rightMeta = required(this.stage, "[data-right-meta]");
     this.playButton = required(this.stage, "[data-play]");
@@ -88,7 +83,7 @@ export class ComparePlayer {
     this.poster.src = scene.url(realKey(0));
     this.poster.hidden = false;
     this.rightMeta.textContent = `${scene.shownCount} frames · 90 fps`;
-    this.setLeftMode(this.leftMode);
+    this.leftMeta.textContent = `${scene.originalCount} frames · 30 fps`;
     this.filmstrip.setScene(scene);
     this.showStatus("Loading frames…");
     this.setPlayingState(false);
@@ -136,20 +131,6 @@ export class ComparePlayer {
     this.note.hidden = !skipsFrames;
     if (skipsFrames)
       this.note.textContent = `Display ${this.refreshRate} Hz: frames are skipped at this speed. Pick a slower one.`;
-  }
-
-  private setLeftMode(mode: LeftMode): void {
-    this.leftMode = mode;
-    for (const button of all<HTMLButtonElement>(this.root, "[data-mode]")) {
-      button.setAttribute("aria-pressed", String(button.dataset["mode"] === mode));
-    }
-    this.leftTitle.textContent = mode === "original" ? "Original" : "Plain blend";
-    this.leftMeta.textContent =
-      mode === "original"
-        ? `${this.scene?.originalCount ?? 0} frames · 30 fps`
-        : `${this.scene?.shownCount ?? 0} frames · 90 fps`;
-    this.original.forget();
-    this.requestFrame();
   }
 
   private setPlayingState(playing: boolean): void {
@@ -254,18 +235,10 @@ export class ComparePlayer {
       context.drawImage(bitmap, 0, 0);
       return true;
     });
-    const blending = this.leftMode === "blend" && position.slot > 0;
-    const leftKey = blending ? `${realKey(position.real)}+${position.slot}` : realKey(position.real);
-    this.original.paint(leftKey, (context) => {
-      const base = store.bitmap(realKey(position.real));
-      if (!base) return false;
-      context.drawImage(base, 0, 0);
-      if (!blending) return true;
-      const next = store.bitmap(realKey(position.real + 1));
-      if (!next) return false;
-      context.globalAlpha = position.t;
-      context.drawImage(next, 0, 0);
-      context.globalAlpha = 1;
+    this.original.paint(realKey(position.real), (context) => {
+      const bitmap = store.bitmap(realKey(position.real));
+      if (!bitmap) return false;
+      context.drawImage(bitmap, 0, 0);
       return true;
     });
     if (position.tick !== this.paintedTick) {
@@ -289,9 +262,6 @@ export class ComparePlayer {
     this.playButton.addEventListener("click", () => this.toggle());
     for (const button of all<HTMLButtonElement>(this.root, "[data-speed]")) {
       button.addEventListener("click", () => this.setSpeed(Number(button.dataset["speed"])));
-    }
-    for (const button of all<HTMLButtonElement>(this.root, "[data-mode]")) {
-      button.addEventListener("click", () => this.setLeftMode(button.dataset["mode"] as LeftMode));
     }
     this.retry.addEventListener("click", () => this.store?.retry());
     new IntersectionObserver(([entry]) => {

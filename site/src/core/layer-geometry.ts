@@ -11,6 +11,7 @@ const TAN_HALF_FIELD = Math.tan(FIELD_OF_VIEW / 2);
 const DESIGN_ASPECT = 1.7;
 const GROUP_SHIFT = 1.9;
 const PULL_DEPTH = 5.6;
+const HOVER_LIFT = 0.3;
 
 export interface View {
   yaw: number;
@@ -37,6 +38,8 @@ export interface LayerPose {
   mvp: Mat4;
   /** Distance in front of the camera, negative; larger is nearer. */
   viewDepth: number;
+  /** Place along the stack's own axis; cards are drawn and picked in this order whatever the view angle. */
+  order: number;
   corners: Corners;
 }
 
@@ -61,9 +64,9 @@ export function pulledPlacement(aspect: number): { x: number; y: number; scale: 
   const halfHeight = TAN_HALF_FIELD * PULL_DEPTH * widening(aspect);
   const halfWidth = halfHeight * aspect;
   const wide = aspect >= 1.5;
-  const widthFit = ((wide ? 0.5 : 0.86) * 2 * halfWidth) / QUAD_WIDTH;
+  const widthFit = ((wide ? 0.44 : 0.86) * 2 * halfWidth) / QUAD_WIDTH;
   const heightFit = (0.5 * 2 * halfHeight) / QUAD_HEIGHT;
-  return { x: wide ? halfWidth * 0.3 : 0, y: halfHeight * 0.2, scale: Math.min(widthFit, heightFit) };
+  return { x: wide ? halfWidth * 0.42 : 0, y: halfHeight * 0.2, scale: Math.min(widthFit, heightFit) };
 }
 
 /** What is the same for every layer in one frame; computing it once saves repeated matrix work. */
@@ -89,11 +92,12 @@ export function poseLayer(
   const reveal = state.reveal[index] ?? 1;
   const hover = state.hover[index] ?? 0;
   const pull = state.pull[index] ?? 0;
+  const order = layerOffset(index, count, view.spread) * reveal + hover * HOVER_LIFT;
   const stacked = transform(
     context.camera,
     -state.focus * GROUP_SHIFT + hover * 0.14,
     (1 - reveal) * -0.5 + hover * 0.1,
-    layerOffset(index, count, view.spread) * reveal + hover * 0.3,
+    order,
   );
   const { placement } = context;
   const yaw = lerp(view.yaw, state.cardYaw, pull);
@@ -107,7 +111,7 @@ export function poseLayer(
     multiply(rotationX(pitch), multiply(rotationY(yaw), scaling(scale, scale, scale))),
   );
   const mvp = multiply(context.projection, pose);
-  return { mvp, viewDepth: z, corners: projectCorners(mvp) };
+  return { mvp, viewDepth: z, order, corners: projectCorners(mvp) };
 }
 
 export function projectCorners(mvp: Mat4): Corners {
@@ -144,9 +148,9 @@ export function pickPose(point: Point, poses: readonly LayerPose[]): number {
   let best = -1;
   let bestDepth = Number.NEGATIVE_INFINITY;
   poses.forEach((pose, index) => {
-    if (pointInQuad(point, pose.corners) && pose.viewDepth > bestDepth) {
+    if (pointInQuad(point, pose.corners) && pose.order > bestDepth) {
       best = index;
-      bestDepth = pose.viewDepth;
+      bestDepth = pose.order;
     }
   });
   return best;
@@ -155,7 +159,7 @@ export function pickPose(point: Point, poses: readonly LayerPose[]): number {
 /** Layer indices from farthest to nearest, the order to draw them in; a pulled card always comes last. */
 export function drawOrder(poses: readonly LayerPose[], pull: readonly number[]): number[] {
   return poses
-    .map((pose, index) => ({ index, key: pose.viewDepth + (pull[index] ?? 0) * 100 }))
+    .map((pose, index) => ({ index, key: pose.order + (pull[index] ?? 0) * 100 }))
     .sort((first, second) => first.key - second.key)
     .map(({ index }) => index);
 }
