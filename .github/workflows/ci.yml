@@ -25,7 +25,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@v7
       - run: uvx ruff format --check .
       - run: uvx ruff check .
   plugin:
@@ -36,7 +36,7 @@ jobs:
         with: { version: 9 }
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: pnpm, cache-dependency-path: decky-plugin/pnpm-lock.yaml }
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@v7
       - run: uvx --with pytest pytest tests -q
         working-directory: decky-plugin
       - run: pnpm install --frozen-lockfile
