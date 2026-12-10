@@ -36,6 +36,9 @@ pub struct Config {
     /// Where the corners start to hold the real frame, as the distance from the centre in
     /// half-diagonals of the sides (1 = middle of an edge, 1.41 = corner); 0 switches it off.
     pub vignette: f32,
+    /// 0 writes the generated frame; 1 flow, 2 hole kinds, 3 fallback weights, 4 and 5 the two
+    /// warped taps, 6 the generated frame before the border, HUD and vignette steps.
+    pub layer: i32,
     pub hold_circles: [[f32; 3]; MAX_HOLD_CIRCLES],
     /// Runs only the first `passes` compute passes; for timing each pass in the benchmark.
     pub passes: usize,
@@ -54,6 +57,7 @@ impl Default for Config {
             occlusion_low: 0.10,
             occlusion_high: 0.30,
             vignette: 0.0,
+            layer: 0,
             hold_circles: [[0.0; 3]; MAX_HOLD_CIRCLES],
             passes: PASSES,
         }
@@ -104,7 +108,8 @@ struct InterpolateParams {
     occlusion_high: f32,
     far_tolerance: f32,
     vignette: f32,
-    _padding: [f32; 2],
+    layer: i32,
+    _padding: f32,
     hold_circles: [[f32; 4]; MAX_HOLD_CIRCLES],
 }
 
@@ -551,7 +556,8 @@ impl FrameGen {
                 occlusion_high: config.occlusion_high,
                 far_tolerance: config.far_tolerance,
                 vignette: config.vignette,
-                _padding: [0.0; 2],
+                layer: config.layer,
+                _padding: 0.0,
                 hold_circles: config.hold_circles.map(|circle| [circle[0], circle[1], circle[2], 0.0]),
             };
             self.dispatch_pass(device, command_buffer, slot, 2, bytes_of(&interpolate));
