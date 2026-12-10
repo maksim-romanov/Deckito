@@ -1,6 +1,6 @@
 {
   "name": "deckito-control",
-  "version": "0.1.0-alpha.1",
+  "version": "0.1.0",
   "description": "Decky panel for the Deckito Vulkan layer",
   "type": "module",
   "scripts": {

@@ -19,7 +19,7 @@ cargo test --release --locked --workspace
 RUSTFLAGS="--remap-path-prefix=$PWD=. --remap-path-prefix=$HOME=~" cargo zigbuild --release --locked --target x86_64-unknown-linux-gnu.2.31 -p fg-layer
 (cd decky-plugin && pnpm install --frozen-lockfile && pnpm build)
 
-rm -rf "dist-release/$name" "dist-release/$name.tar.gz"
+rm -rf "dist-release/$name" "dist-release/$name.tar.gz" dist-release/deckito-linux-x86_64.tar.gz* dist-release/deckito-control.zip dist-release/install.sh
 mkdir -p "$out"
 cp target/x86_64-unknown-linux-gnu/release/libfg_layer.so "$out/"
 cp deploy/VkLayer_DECKFG_framegen.json deploy/rdr2.toml "$out/"
@@ -45,6 +45,9 @@ sums="$(cd "$out" && find . -type f | LC_ALL=C sort | sed 's|^\./||' | xargs sha
 printf '%s\n' "$sums" > "$out/SHA256SUMS"
 find "$out" -exec touch -h -t "$touch_stamp" {} +
 "$tar_command" --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$epoch" -C dist-release -cf - "$name" | gzip -n > "dist-release/$name.tar.gz"
-(cd dist-release && shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256")
-echo "built dist-release/$name.tar.gz"
-cat "dist-release/$name.tar.gz.sha256"
+cp "dist-release/$name.tar.gz" dist-release/deckito-linux-x86_64.tar.gz
+cp "$out/deckito-control.zip" dist-release/deckito-control.zip
+cp scripts/get-deckito.sh dist-release/install.sh
+(cd dist-release && shasum -a 256 deckito-linux-x86_64.tar.gz > deckito-linux-x86_64.tar.gz.sha256)
+echo "built dist-release/deckito-linux-x86_64.tar.gz ($name)"
+cat dist-release/deckito-linux-x86_64.tar.gz.sha256
