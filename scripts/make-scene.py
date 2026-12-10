@@ -42,7 +42,19 @@ def save_avif(rgb, path, size, quality):
     with tempfile.NamedTemporaryFile(suffix=".png") as source:
         image.save(source.name)
         subprocess.run(
-            ["avifenc", "--min", str(quality[0]), "--max", str(quality[1]), "-s", "4", "-j", "all", source.name, str(path)],
+            [
+                "avifenc",
+                "--min",
+                str(quality[0]),
+                "--max",
+                str(quality[1]),
+                "-s",
+                "4",
+                "-j",
+                "all",
+                source.name,
+                str(path),
+            ],
             check=True,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -56,14 +68,22 @@ def dump(dumps, number, kind):
 def run_bench(dumps, previous, current, output, extra):
     command = [
         str(ROOT / "target/release/fg-bench"),
-        "--previous", str(dump(dumps, previous, "copy_hudless")),
-        "--current", str(dump(dumps, current, "copy_hudless")),
-        "--velocity", str(dump(dumps, current, "copy_velocity")),
-        "--presented", str(dump(dumps, current, "swapchain")),
-        "--depth-previous", str(dump(dumps, previous, "copy_depth")),
-        "--depth-current", str(dump(dumps, current, "copy_depth")),
-        "--output", str(output),
-        "--iterations", "1",
+        "--previous",
+        str(dump(dumps, previous, "copy_hudless")),
+        "--current",
+        str(dump(dumps, current, "copy_hudless")),
+        "--velocity",
+        str(dump(dumps, current, "copy_velocity")),
+        "--presented",
+        str(dump(dumps, current, "swapchain")),
+        "--depth-previous",
+        str(dump(dumps, previous, "copy_depth")),
+        "--depth-current",
+        str(dump(dumps, current, "copy_depth")),
+        "--output",
+        str(output),
+        "--iterations",
+        "1",
         *extra,
     ]
     subprocess.run(command, check=True, stdout=subprocess.DEVNULL)
@@ -134,7 +154,9 @@ def main():
             save_avif(rgb, folder / name, LAYER_SIZE, (28, 38))
             layers[key] = name
         for key, mode in LAYER_MODES.items():
-            run_bench(arguments.dumps, previous, current, work / "layer.raw", ["--ts", ",".join(TIMES), "--layer", str(mode)])
+            run_bench(
+                arguments.dumps, previous, current, work / "layer.raw", ["--ts", ",".join(TIMES), "--layer", str(mode)]
+            )
             for slot, _ in enumerate(TIMES):
                 raw = work / "layer.raw" if slot == 0 else work / f"layer.raw.{slot}"
                 name = f"layer-{key}-{slot + 1}.avif"
