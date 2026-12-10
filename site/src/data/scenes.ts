@@ -1,19 +1,9 @@
 import type { SceneCatalog, SceneData, SceneSummary } from "../core/types";
+import { parseSceneManifest, type SceneManifest } from "./scene-schema";
 
-interface SceneManifest {
-  id: string;
-  title: string;
-  short: string;
-  order: number;
-  caption: string;
-  real: string[];
-  generated: string[][];
-  thumbs: { real: string[]; generated: string[][] };
-  layers: Record<string, string>;
-  featured: number;
-}
-
-const manifests = import.meta.glob<SceneManifest>("/src/scenes/*/scene.json", { eager: true, import: "default" });
+const manifests: SceneManifest[] = Object.entries(
+  import.meta.glob<unknown>("/src/scenes/*/scene.json", { eager: true, import: "default" }),
+).map(([path, raw]) => parseSceneManifest(path, raw));
 const assetUrls = import.meta.glob<string>("/src/scenes/*/*.avif", { eager: true, query: "?url", import: "default" });
 
 function resolver(id: string): (file: string) => string {
@@ -25,13 +15,14 @@ function resolver(id: string): (file: string) => string {
 }
 
 export function sceneSummaries(): SceneSummary[] {
-  return Object.values(manifests)
+  return manifests
+    .slice()
     .sort((first, second) => first.order - second.order || first.id.localeCompare(second.id))
     .map(({ id, title, short }) => ({ id, title, short }));
 }
 
 export function sceneData(id: string): SceneData {
-  const manifest = Object.values(manifests).find((candidate) => candidate.id === id);
+  const manifest = manifests.find((candidate) => candidate.id === id);
   if (!manifest) throw new Error(`unknown scene ${id}`);
   const url = resolver(id);
   const urls = (files: string[][]): string[][] => files.map((names) => names.map(url));
