@@ -1,0 +1,14 @@
+name: Bug report
+description: Crash, freeze, artifacts or lost frames
+body:
+  - type: input
+    attributes: { label: Game and Steam app id }
+    validations: { required: true }
+  - type: input
+    attributes: { label: SteamOS version and Deckito version }
+    validations: { required: true }
+  - type: textarea
+    attributes:
+      label: What happened
+      description: Attach the output of ./collect-logs.sh after checking it.
+    validations: { required: true }

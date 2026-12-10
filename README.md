@@ -1,114 +1,79 @@
+<div align="center">
+
 # Deckito
 
-Frame generation for the Steam Deck OLED, built as a Vulkan layer for **Red Dead Redemption 2 at native 1280x800 and 90 Hz**.
+Frame generation for the Steam Deck.<br>
+30 real fps in, 60 or 90 fps out, at native resolution.
 
-The goal is simple: play at the screen's native resolution and refresh rate without blur. Upscalers and screen-space generators (MAKO and others) smeared the picture too much to play. Deckito does not touch the resolution. It fills the gaps between real frames using the velocity and depth buffers the game already renders, so edges stay sharper than with generators that only see the picture.
+[![CI](https://img.shields.io/github/actions/workflow/status/maksim-romanov/Deckito/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/maksim-romanov/Deckito/actions/workflows/ci.yml)
+[![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
+![Status](https://img.shields.io/badge/status-alpha-orange?style=flat-square)
 
-30 real fps become 90 shown (×3), or 45 become 90 (×2). Alpha, single-player only.
+[Live demo](https://maksim-romanov.github.io/Deckito/) &nbsp;·&nbsp; [Install](#install) &nbsp;·&nbsp; [Documentation](docs/README.md)
 
-> **Before you try it**
-> - Tested on one Deck OLED, SteamOS 3.9, RDR2 on the native Vulkan path, 1280x800. Nothing else is supported.
-> - The layer is loaded into the game process. **Do not enable it for games with anti-cheat or online modes (including RDR2 Online).** The publisher may treat it as cheating.
-> - It can crash or freeze the game, and a SteamOS update can break it. It is off until you enable it per game.
-> - Not affiliated with Valve or Rockstar Games.
+<br>
 
-## How it works
+[<img src="docs/media/pipeline.webp" alt="Data flow of one generated frame: two real frames, depth, edges and motion go through two warps, holes and fallbacks into the result" width="800">](https://maksim-romanov.github.io/Deckito/)
 
-1. The layer copies the game's velocity, depth and HUD-less colour before the HUD is drawn.
-2. Three compute passes build each generated frame: scatter (move every pixel along its velocity), resolve (pick the nearest surface), interpolate (fill holes, sample both real frames, restore the HUD).
-3. A presenter thread shows the generated and real frames at even intervals on the 90 Hz display.
+</div>
 
-Details: `docs/ARCHITECTURE.md`.
+<br>
 
-## Numbers
+## Overview
 
-Measured in the RDR2 city, 90 Hz, ×3.
+Deckito is a Vulkan layer that inserts generated frames between the real ones. Most frame generators see only the finished picture, so they guess motion and smear the outlines of moving objects. Deckito reads the depth and motion vectors the game already renders and builds each new frame from them. Edges stay sharp and the picture stays at native 1280x800, with no upscaler.
 
-| | |
-|---|---|
-| Generation cost | ~3.7 ms GPU for two frames |
-| Shown interval | p50 11.1 ms, p95 12–14 ms |
-| Frames lost | 1–2% |
-| Added latency | about one real frame |
+- **×2 and ×3.** One or two generated frames per real pair: 30 to 60 fps, or 30 to 90 fps on a 90 Hz screen.
+- **Per-game settings.** Each game has a profile with its pacing, overlay and HUD regions. The layer finds the game's depth and motion buffers with a built-in search tuned on Red Dead Redemption 2, the only supported game. Other games that ship FSR 2 are the natural next targets: they already render the depth and motion vectors Deckito needs. Each one needs testing and, most likely, changes to that search.
+- **Decky Loader plugin.** Turn it on per game, set a target fps, watch live frame timings.
+
+## Why Deckito
+
+- **Better edges where other tools fall short.** RDR2 and other FSR 2 games have no frame generation of their own. In my tests on RDR2, the existing options (MAKO, OptiScaler) worked worse: outlines smeared, or the frame rate did not improve. There is no measured comparison yet, only my own play-testing.
+- **See how it works.** The [live demo](https://maksim-romanov.github.io/Deckito/) and the animation above show every step of the algorithm: depth, edges, motion, both warps, holes and fallbacks. Pull the layers apart and study them or experiment.
+- **Tuned in real play.** I built Deckito to play RDR2 on the Steam Deck and refined the algorithm throughout my playthrough of the game.
 
 ## Install
 
+> [!WARNING]
+> The layer loads into the game process. Never enable it for games with anti-cheat or online modes.
+
+On the Deck, open Desktop Mode and run this in a terminal. It downloads the latest [release](https://github.com/maksim-romanov/Deckito/releases/latest), verifies it, and installs the layer and, if Decky Loader is present, the plugin. Run it again to update.
+
 ```sh
-tar xzf deckito-<version>.tar.gz && cd deckito-<version>
-./install.sh --with-plugin      # or ./install.sh for the layer only
+curl -fsSL https://github.com/maksim-romanov/Deckito/releases/latest/download/install.sh | bash
 ```
 
-The installer checks the files against `SHA256SUMS` before using sudo and refuses to run while a game with a profile is open.
-
-Set the game's Steam launch option (the plugin has a toggle for it):
+Set the Steam launch option for the game and keep the Steam frame limit at your target (60 or 90):
 
 ```
 DISABLE_GAMESCOPE_WSI=1 DECKFG_ENABLE=1 %command%
 ```
 
-`DISABLE_GAMESCOPE_WSI=1` is required, otherwise generated frames are lost. Keep the Steam frame limit at 90.
+Start the game, then pick a mode and target fps in the plugin. Uninstall, logs and troubleshooting: [docs/INSTALL.md](docs/INSTALL.md). All settings: [docs/SETTINGS.md](docs/SETTINGS.md).
 
-## Settings
+> [!NOTE]
+> Alpha. Tested on one Steam Deck OLED, SteamOS 3.9, 1280x800, with one game on its native Vulkan path. The LCD model should work but is untested, and its 60 Hz screen limits output to 60 fps. Other Linux devices with a Vulkan driver may work, untested and unsupported. A SteamOS update can break the layer, and the game can crash or freeze. The layer stays off until you enable it for a game.
 
-Per game, in `~/.config/deck-framegen/profiles/<executable>.toml`, reloaded while the game runs. A working example is `deploy/rdr2.toml`.
+## How it works
 
-| Key | Meaning |
-|---|---|
-| `mode` | `present` shows generated frames, `off` leaves the game untouched |
-| `generated_frames` | 1 for ×2, 2 for ×3 (manual mode) |
-| `auto` | `true` reaches `target_fps` with as little generation as possible: none when the game already delivers it, otherwise 2x or 3x |
-| `target_fps` | 30 to 90, default 90; 90, 45 and 30 divide a 90 Hz screen evenly |
-| `exact_fill` | with `auto`: add exactly the missing frames instead of stepping between 2x and 3x (experimental) |
-| `min_present_gap_micros` | least time between two presents (default 11100, the 90 Hz period) |
-| `real_fps_limit` | cap on real frames per second (30 for ×3 at 90 Hz) |
-| `hold_circle = x, y, radius` | show the real frame inside a circle, e.g. the minimap (up to 4) |
-| `vignette` | show the nearer real frame in the screen corners (0 = off) |
-| `overlay` | draw real and shown fps |
-| `generated_marker` | draw a red circle on generated frames (default true) |
-| `force_fifo` | force the FIFO present mode (default true) |
-| `acquire_wait_micros` | how long to wait for a spare swapchain image (default 12000) |
+For each pair of real frames, Deckito moves every pixel along the game's motion vectors, keeps the nearest surface where pixels land on the same spot, fills the holes, and falls back to the real picture where the result is unsure. The animation above shows each step, and the [live demo](https://maksim-romanov.github.io/Deckito/) lets you pull the layers apart.
 
-The plugin has an Auto switch with a target FPS slider and a manual Off, 2x, 3x slider; a setting that needs more images than the game started with applies after a restart. `real_fps_limit` wins over the Steam limit; without it the limit is read from gamescope with `xprop`. `deploy/rdr2.toml` turns the overlay and the marker on.
+Design: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Measurements: [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
-## Uninstall and logs
+## Limitations
 
-```sh
-./uninstall.sh [--purge]
-./collect-logs.sh        # writes ~/deckito-report.tar.gz (home path and user name redacted), check it before sharing
-```
-
-`DECKFG_DISABLE=1` switches the layer off for one run. Logs are in `~/.local/state/deck-framegen/logs/<pid>/layer.log`.
-
-## Known limits
-
-- Finds the game's buffers with a heuristic tuned on RDR2.
-- Frame size must stay under 2^20 pixels (1280x800 fits, 1080p does not).
-- Needs gamescope's own WSI layer off, so VRR and HDR through gamescope are unavailable.
-- Thin objects in fast motion and hard camera turns still show halos.
-- RDR2 itself is CPU-bound in forests and cities: when real fps drops, shown fps drops with it. Play on the charger.
+- Frames up to 2^20 pixels: 1280x800 fits, 1080p does not.
+- gamescope's own WSI layer must be off, so VRR and HDR through gamescope do not work.
+- Thin, fast objects and sharp camera turns can still show halos.
+- Generated frames multiply real ones. When the game drops real fps, shown fps drops with it. Play on the charger.
 
 ## Development
 
-```sh
-cargo test --workspace
-scripts/lint.sh               # rustfmt, clippy, ruff, Biome; --fix rewrites the files
-quality/gate.sh                # the generator's output must match the golden hash
-scripts/build-release.sh       # needs cargo-zigbuild, zig, pnpm, zip
-```
+Source layout, build and tests: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Contributing: [CONTRIBUTING.md](CONTRIBUTING.md). Bugs: [open an issue](https://github.com/maksim-romanov/Deckito/issues/new/choose).
 
-`crates/fg-gpu` compute shaders (rebuild SPIR-V with `glslangValidator -V`), `crates/fg-layer` the Vulkan layer, `crates/fg-bench` offline runner, `quality/` benchmarks, `decky-plugin/` the Decky plugin, `docs/` notes, `site/` the landing page (Astro).
+<div align="center">
 
-### Landing page
+<sub>MIT licensed. Third-party components: [THIRD_PARTY.md](THIRD_PARTY.md).</sub>
 
-```sh
-cd site && pnpm install && pnpm dev     # http://localhost:4321/Deckito/
-pnpm test && pnpm check && pnpm build && pnpm budget
-
-# a scene = a folder in site/src/scenes/<name>/, built from recorded dumps (never published)
-python3 scripts/make-scene.py --dumps data/diag/163060 --first 210040 --count 31 --name run --order 1 --title "On foot"
-python3 scripts/make-scene.py --thumbs-only --name run    # only (re)build the timeline thumbnails
-```
-
-Add or delete a scene folder and rebuild; the page lists whatever is there. Pushes to `main` that touch `site/` deploy to GitHub Pages.
-
-MIT. Third-party components: `THIRD_PARTY.md`.
+</div>
