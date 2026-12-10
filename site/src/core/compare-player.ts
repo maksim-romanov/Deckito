@@ -125,7 +125,7 @@ export class ComparePlayer {
   private setSpeed(speed: number): void {
     this.speed = speed;
     if (this.clock) this.clock.speed = speed;
-    for (const button of all<HTMLButtonElement>(this.stage, "[data-speed]")) {
+    for (const button of all<HTMLButtonElement>(this.root, "[data-speed]")) {
       button.setAttribute("aria-pressed", String(Number(button.dataset["speed"]) === speed));
     }
     this.updateNote();
@@ -287,7 +287,7 @@ export class ComparePlayer {
       }
     });
     this.playButton.addEventListener("click", () => this.toggle());
-    for (const button of all<HTMLButtonElement>(this.stage, "[data-speed]")) {
+    for (const button of all<HTMLButtonElement>(this.root, "[data-speed]")) {
       button.addEventListener("click", () => this.setSpeed(Number(button.dataset["speed"])));
     }
     for (const button of all<HTMLButtonElement>(this.root, "[data-mode]")) {

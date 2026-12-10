@@ -41,16 +41,16 @@ const { poster } = Astro.props;
       </div>
 
       <div class="controls controls-left" data-controls>
-        <button class="icon-button" type="button" data-play aria-pressed="false" aria-label="Play">
-          <svg class="icon-play" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11l9-5.5z" /></svg>
-          <svg class="icon-pause" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5h3v11H4zM9 2.5h3v11H9z" /></svg>
-        </button>
-        <div class="segmented" role="group" aria-label="Speed">
-          <button type="button" data-speed="0.5" aria-pressed="false">1×</button>
-          <button type="button" data-speed="0.25" aria-pressed="true">0.5×</button>
-          <button type="button" data-speed="0.125" aria-pressed="false">0.25×</button>
-        </div>
+      <button class="icon-button" type="button" data-play aria-pressed="false" aria-label="Play">
+        <svg class="icon-play" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11l9-5.5z" /></svg>
+        <svg class="icon-pause" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5h3v11H4zM9 2.5h3v11H9z" /></svg>
+      </button>
+      <div class="segmented" role="group" aria-label="Speed">
+        <button type="button" data-speed="0.5" aria-pressed="false">1×</button>
+        <button type="button" data-speed="0.25" aria-pressed="true">0.5×</button>
+        <button type="button" data-speed="0.125" aria-pressed="false">0.25×</button>
       </div>
+    </div>
       <div class="controls controls-right" data-controls>
         <button type="button" data-zoom="out" aria-label="Zoom out">−</button>
         <span data-zoom-label>1×</span>
