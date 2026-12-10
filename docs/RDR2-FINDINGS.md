@@ -1,6 +1,6 @@
 # RDR2 (Vulkan, Proton) frame structure — measured on Steam Deck
 
-Diagnostic layer: `crates/fg-layer` (`DECKFG_ENABLE=1`, reports on `DECKFG_FRAMES`, pixel dumps on `DECKFG_DUMP_FRAMES` or `~/.config/deck-framegen/dump_frames`). Output in `~/deckfg-diag/<pid>/`.
+Diagnostic layer: `crates/fg-layer` (`DECKFG_ENABLE=1`, reports on `DECKFG_FRAMES`, pixel dumps on `DECKFG_DUMP_FRAMES` or `~/.config/deck-framegen/dump_frames`). Output in `~/.local/state/deck-framegen/logs/<pid>/`.
 
 ## What the game exposes
 

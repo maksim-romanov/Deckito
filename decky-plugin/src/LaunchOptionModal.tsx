@@ -77,9 +77,11 @@ const GameRow = function ({ game, running }: { game: InstalledGame; running: boo
   useEffect(() => {
     if (options === null) return;
     let alive = true;
-    analyzeLaunchOption(options).then((result) => {
-      if (alive) setAnalysis(result);
-    });
+    analyzeLaunchOption(options)
+      .then((result) => {
+        if (alive) setAnalysis(result);
+      })
+      .catch((error) => console.error("deck-framegen: could not analyse launch options", error));
     return () => {
       alive = false;
     };
@@ -87,7 +89,13 @@ const GameRow = function ({ game, running }: { game: InstalledGame; running: boo
 
   const toggle = async function (enabled: boolean) {
     if (options === null || pending) return;
-    const next = await changeLaunchOption(options, enabled);
+    let next: string | null;
+    try {
+      next = await changeLaunchOption(options, enabled);
+    } catch (error) {
+      setFailure(error instanceof Error ? error.message : String(error));
+      return;
+    }
     if (next === null) {
       setFailure("Cannot place the argument safely; edit the launch options in Steam Properties");
       return;

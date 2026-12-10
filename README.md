@@ -33,10 +33,10 @@ tar xzf deck-framegen-<version>.tar.gz && cd deck-framegen-<version>
 Enable it for RDR2 with the "Add launch option" toggle in the Frame Gen Control plugin, or set the Steam launch option by hand:
 
 ```
-PROTON_NO_NTSYNC=1 DISABLE_GAMESCOPE_WSI=1 DECKFG_ENABLE=1 %command%
+DISABLE_GAMESCOPE_WSI=1 DECKFG_ENABLE=1 %command%
 ```
 
-(`PROTON_NO_NTSYNC=1` is a separate RDR2 tweak that was faster on this setup; `DISABLE_GAMESCOPE_WSI=1` is required, otherwise generated frames are lost.) Start the game after changing it. With `overlay = true` in the profile the real and shown fps are drawn on screen; generated frames carry a small red marker while `generated_marker = true`.
+(`DISABLE_GAMESCOPE_WSI=1` is required, otherwise generated frames are lost. `PROTON_NO_NTSYNC=1` in front of them is a separate Proton tweak that was faster for RDR2 on the test Deck; it is optional.) Start the game after changing it. With `overlay = true` in the profile the real and shown fps are drawn on screen; generated frames carry a small red marker while `generated_marker = true`.
 
 Per-game settings live in `~/.config/deck-framegen/profiles/<executable>.toml` (hot-reloaded). See `deploy/rdr2.toml`.
 
@@ -51,7 +51,7 @@ Then remove `DISABLE_GAMESCOPE_WSI=1 DECKFG_ENABLE=1` from the game's launch opt
 
 ## Something wrong?
 
-`./collect-logs.sh` writes `~/deck-framegen-report.tar.gz` (latest game log, profile, SteamOS, Mesa and gamescope versions). Check it for anything private before attaching it to an issue. Logs are in `~/deckfg-diag/<pid>/layer.log`; a line starting with `profile error` means the profile was rejected and generation is off.
+`./collect-logs.sh` writes `~/deck-framegen-report.tar.gz` (latest game log, profile, SteamOS, Mesa and gamescope versions). Check it for anything private before attaching it to an issue. Logs are in `~/.local/state/deck-framegen/logs/<pid>/layer.log` (only `*.log` files are collected); a line starting with `profile error` means the profile was rejected and generation is off.
 
 ## Known limits
 

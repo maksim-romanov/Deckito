@@ -10,7 +10,7 @@ PROFILE_KEYS = {"mode": {"off", "dry", "present"}, "real_fps_limit": None, "over
 
 
 def diagnostics_directory(home: str) -> str:
-    return os.path.join(home, "deckfg-diag")
+    return os.path.join(home, ".local", "state", "deck-framegen", "logs")
 
 
 def read_profile(path: str) -> dict[str, str]:
@@ -161,10 +161,16 @@ def _alive(pid: int) -> bool:
     return os.path.exists(f"/proc/{pid}")
 
 
+def layer_installed(home: str) -> bool:
+    data = os.environ.get("XDG_DATA_HOME") or os.path.join(home, ".local", "share")
+    return (os.path.isfile(os.path.join(data, "deck-framegen", "libfg_layer.so"))
+            and os.path.isfile(os.path.join(data, "vulkan", "implicit_layer.d", "VkLayer_DECKFG_framegen.json")))
+
+
 def profile_path(home: str, process_name: str) -> str:
     """Mirrors the layer: profiles/<executable stem, lower case>.toml."""
     name = process_name.strip()
-    stem = (name.rsplit(".", 1)[0] if "." in name else name).lower() or "unknown"
+    stem = (name.rsplit(".", 1)[0] if "." in name else name).lower().replace("/", "_").lstrip(".") or "unknown"
     return os.path.join(home, ".config", "deck-framegen", "profiles", f"{stem}.toml")
 
 
@@ -200,8 +206,10 @@ def _last_p50(text: str, name: str) -> int | None:
 
 
 def live_rates(log: str) -> dict[str, float | None]:
-    with open(log, encoding="utf-8", errors="replace") as handle:
-        text = handle.read()[-20000:]
+    with open(log, "rb") as handle:
+        handle.seek(0, os.SEEK_END)
+        handle.seek(max(0, handle.tell() - 20000))
+        text = handle.read().decode("utf-8", errors="replace")
     rates: dict[str, float | None] = {}
     for key, name in (("real_fps", "real interval"), ("shown_fps", "shown interval")):
         micros = _last_p50(text, name)

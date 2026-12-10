@@ -39,8 +39,8 @@ def test_live_rates_use_the_latest_window(tmp_path):
 def test_running_session_needs_a_live_process_with_a_profile(tmp_path):
     home = tmp_path
     for pid in (101, 102, 103):
-        (home / "deckfg-diag" / str(pid)).mkdir(parents=True)
-        (home / "deckfg-diag" / str(pid) / "layer.log").write_text("next layer below (device): x\n")
+        (home / ".local" / "state" / "deck-framegen" / "logs" / str(pid)).mkdir(parents=True)
+        (home / ".local" / "state" / "deck-framegen" / "logs" / str(pid) / "layer.log").write_text("next layer below (device): x\n")
     profiles_dir = home / ".config" / "deck-framegen" / "profiles"
     profiles_dir.mkdir(parents=True)
     (profiles_dir / "rdr2.toml").write_text("mode = present\n")

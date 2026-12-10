@@ -8,9 +8,11 @@ work="$(mktemp -d)"
 report="$work/deck-framegen-report"
 mkdir -p "$report"
 
-for dir in $(ls -td "$HOME"/deckfg-diag/*/ 2>/dev/null); do
+logs="${XDG_STATE_HOME:-$HOME/.local/state}/deck-framegen/logs"
+for dir in $(ls -td "$logs"/*/ 2>/dev/null); do
   if grep -aq 'process=' "$dir/layer.log" 2>/dev/null && ! grep -aq 'process=CrGpuMain\|process=steamwebhelper' "$dir/layer.log"; then
-    cp -r "$dir" "$report/session"
+    mkdir -p "$report/session"
+    cp "$dir"/*.log "$report/session/" 2>/dev/null || true
     break
   fi
 done

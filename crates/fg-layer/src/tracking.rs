@@ -25,7 +25,10 @@ pub(crate) unsafe extern "system" fn create_image(
     allocator: *const vk::AllocationCallbacks<'_>,
     image: *mut vk::Image,
 ) -> vk::Result {
-    let result = (device_fns(device.as_raw()).create_image.unwrap())(device, info, allocator, image);
+    let Some(next) = device_fns(device.as_raw()).create_image else {
+        return vk::Result::ERROR_INITIALIZATION_FAILED;
+    };
+    let result = next(device, info, allocator, image);
     if result == vk::Result::SUCCESS {
         guard::observe(|| {
             let info = &*info;
@@ -59,7 +62,9 @@ pub(crate) unsafe extern "system" fn destroy_image(
     image: vk::Image,
     allocator: *const vk::AllocationCallbacks<'_>,
 ) {
-    let destroy = device_fns(device.as_raw()).destroy_image.unwrap();
+    let Some(destroy) = device_fns(device.as_raw()).destroy_image else {
+        return;
+    };
     guard::observe(|| {
         let mut state = lock();
         state.images.remove(&image.as_raw());
@@ -77,7 +82,10 @@ pub(crate) unsafe extern "system" fn create_image_view(
     allocator: *const vk::AllocationCallbacks<'_>,
     view: *mut vk::ImageView,
 ) -> vk::Result {
-    let result = (device_fns(device.as_raw()).create_image_view.unwrap())(device, info, allocator, view);
+    let Some(next) = device_fns(device.as_raw()).create_image_view else {
+        return vk::Result::ERROR_INITIALIZATION_FAILED;
+    };
+    let result = next(device, info, allocator, view);
     if result == vk::Result::SUCCESS {
         guard::observe(|| {
             let info = &*info;
@@ -93,7 +101,10 @@ pub(crate) unsafe extern "system" fn create_framebuffer(
     allocator: *const vk::AllocationCallbacks<'_>,
     framebuffer: *mut vk::Framebuffer,
 ) -> vk::Result {
-    let result = (device_fns(device.as_raw()).create_framebuffer.unwrap())(device, info, allocator, framebuffer);
+    let Some(next) = device_fns(device.as_raw()).create_framebuffer else {
+        return vk::Result::ERROR_INITIALIZATION_FAILED;
+    };
+    let result = next(device, info, allocator, framebuffer);
     if result == vk::Result::SUCCESS {
         guard::observe(|| {
             let info = &*info;
@@ -117,7 +128,10 @@ pub(crate) unsafe extern "system" fn create_render_pass(
     allocator: *const vk::AllocationCallbacks<'_>,
     render_pass: *mut vk::RenderPass,
 ) -> vk::Result {
-    let result = (device_fns(device.as_raw()).create_render_pass.unwrap())(device, info, allocator, render_pass);
+    let Some(next) = device_fns(device.as_raw()).create_render_pass else {
+        return vk::Result::ERROR_INITIALIZATION_FAILED;
+    };
+    let result = next(device, info, allocator, render_pass);
     if result == vk::Result::SUCCESS {
         guard::observe(|| {
             let info = &*info;
@@ -141,7 +155,10 @@ pub(crate) unsafe extern "system" fn create_render_pass2(
     allocator: *const vk::AllocationCallbacks<'_>,
     render_pass: *mut vk::RenderPass,
 ) -> vk::Result {
-    let result = (device_fns(device.as_raw()).create_render_pass2.unwrap())(device, info, allocator, render_pass);
+    let Some(next) = device_fns(device.as_raw()).create_render_pass2 else {
+        return vk::Result::ERROR_INITIALIZATION_FAILED;
+    };
+    let result = next(device, info, allocator, render_pass);
     if result == vk::Result::SUCCESS {
         guard::observe(|| {
             let info = &*info;
@@ -180,7 +197,9 @@ pub(crate) unsafe extern "system" fn cmd_pipeline_barrier(
     image_count: u32,
     image_barriers: *const vk::ImageMemoryBarrier<'_>,
 ) {
-    let next = device_fns(command_buffer.as_raw()).pipeline_barrier.unwrap();
+    let Some(next) = device_fns(command_buffer.as_raw()).pipeline_barrier else {
+        return;
+    };
     if image_count > 0 {
         guard::observe(|| {
             let mut state = lock();
@@ -197,7 +216,9 @@ pub(crate) unsafe extern "system" fn cmd_pipeline_barrier2(
     command_buffer: vk::CommandBuffer,
     info: *const vk::DependencyInfo<'_>,
 ) {
-    let next = device_fns(command_buffer.as_raw()).pipeline_barrier2.unwrap();
+    let Some(next) = device_fns(command_buffer.as_raw()).pipeline_barrier2 else {
+        return;
+    };
     let dependency = &*info;
     if dependency.image_memory_barrier_count > 0 {
         guard::observe(|| {
@@ -213,7 +234,10 @@ pub(crate) unsafe extern "system" fn cmd_pipeline_barrier2(
 }
 
 pub(crate) unsafe extern "system" fn get_device_queue(device: vk::Device, family: u32, index: u32, queue: *mut vk::Queue) {
-    (device_fns(device.as_raw()).get_device_queue.unwrap())(device, family, index, queue);
+    let Some(next) = device_fns(device.as_raw()).get_device_queue else {
+        return;
+    };
+    next(device, family, index, queue);
     guard::observe(|| {
         lock().queue_families.insert((*queue).as_raw(), family);
     });
@@ -224,7 +248,10 @@ pub(crate) unsafe extern "system" fn get_device_queue2(
     info: *const vk::DeviceQueueInfo2<'_>,
     queue: *mut vk::Queue,
 ) {
-    (device_fns(device.as_raw()).get_device_queue2.unwrap())(device, info, queue);
+    let Some(next) = device_fns(device.as_raw()).get_device_queue2 else {
+        return;
+    };
+    next(device, info, queue);
     if !(*queue).is_null() {
         guard::observe(|| {
             lock().queue_families.insert((*queue).as_raw(), (*info).queue_family_index);
@@ -273,7 +300,9 @@ pub(crate) unsafe extern "system" fn cmd_begin_render_pass(
     info: *const vk::RenderPassBeginInfo<'_>,
     contents: vk::SubpassContents,
 ) {
-    let next = device_fns(command_buffer.as_raw()).begin_render_pass.unwrap();
+    let Some(next) = device_fns(command_buffer.as_raw()).begin_render_pass else {
+        return;
+    };
     guard::observe(|| begin_pass(command_buffer, info, "renderpass"));
     next(command_buffer, info, contents)
 }
@@ -283,13 +312,17 @@ pub(crate) unsafe extern "system" fn cmd_begin_render_pass2(
     info: *const vk::RenderPassBeginInfo<'_>,
     subpass: *const vk::SubpassBeginInfo<'_>,
 ) {
-    let next = device_fns(command_buffer.as_raw()).begin_render_pass2.unwrap();
+    let Some(next) = device_fns(command_buffer.as_raw()).begin_render_pass2 else {
+        return;
+    };
     guard::observe(|| begin_pass(command_buffer, info, "renderpass2"));
     next(command_buffer, info, subpass)
 }
 
 pub(crate) unsafe extern "system" fn cmd_begin_rendering(command_buffer: vk::CommandBuffer, info: *const vk::RenderingInfo<'_>) {
-    let next = device_fns(command_buffer.as_raw()).begin_rendering.unwrap();
+    let Some(next) = device_fns(command_buffer.as_raw()).begin_rendering else {
+        return;
+    };
     if CAPTURING.load(std::sync::atomic::Ordering::Relaxed) {
         guard::observe(|| {
             let mut state = lock();

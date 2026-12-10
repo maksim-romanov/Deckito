@@ -7,7 +7,7 @@ set -euo pipefail
 data="${XDG_DATA_HOME:-$HOME/.local/share}"
 config="${XDG_CONFIG_HOME:-$HOME/.config}"
 
-if pgrep -f 'RDR2\.exe' >/dev/null 2>&1; then
+if pgrep -x 'RDR2.exe' >/dev/null 2>&1; then
   echo "RDR2 is running; close the game first." >&2
   exit 1
 fi
@@ -17,11 +17,11 @@ rm -rf "$data/deck-framegen"
 
 plugin="$HOME/homebrew/plugins/deck-framegen-control"
 if [ -d "$plugin" ]; then
-  sudo bash -c "rm -rf '$plugin' && systemctl restart plugin_loader"
+  sudo bash -c 'rm -rf "$1" && systemctl restart plugin_loader' _ "$plugin"
 fi
 
 if [ "${1:-}" = "--purge" ]; then
-  rm -rf "$config/deck-framegen" "$HOME/deckfg-diag"
+  rm -rf "$config/deck-framegen" "$HOME/.local/state/deck-framegen" "$HOME/deckfg-diag"
 fi
 
 cat <<'MESSAGE'

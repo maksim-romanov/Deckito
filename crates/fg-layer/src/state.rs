@@ -130,7 +130,7 @@ pub(crate) fn state() -> &'static Mutex<State> {
     static STATE: OnceLock<Mutex<State>> = OnceLock::new();
     STATE.get_or_init(|| {
         let mut initial = State::default();
-        let frames = std::env::var("DECKFG_FRAMES").unwrap_or_else(|_| "900,2400,4200".into());
+        let frames = std::env::var("DECKFG_FRAMES").unwrap_or_default();
         initial.capture_frames = frames.split(',').filter_map(|part| part.trim().parse().ok()).collect();
         initial.dump_frames = read_dump_frames();
         initial.capture_frames.extend(initial.dump_frames.iter().copied());
@@ -162,23 +162,33 @@ pub(crate) fn is_depth_format(format: vk::Format) -> bool {
     )
 }
 
+/// `$DECKFG_OUT`, or `~/.local/state/deck-framegen/logs`. No home directory means no logs.
+pub(crate) fn log_base() -> Option<String> {
+    std::env::var("DECKFG_OUT")
+        .ok()
+        .or_else(|| std::env::var("HOME").ok().map(|home| format!("{home}/.local/state/deck-framegen/logs")))
+}
+
+pub(crate) fn create_private_directory(path: &str) {
+    use std::os::unix::fs::DirBuilderExt;
+    let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(path);
+}
+
 impl State {
-    pub(crate) fn directory(&mut self) -> String {
+    pub(crate) fn directory(&mut self) -> Option<String> {
         if let Some(directory) = &self.output_directory {
-            return directory.clone();
+            return Some(directory.clone());
         }
-        let base = std::env::var("DECKFG_OUT")
-            .or_else(|_| std::env::var("HOME").map(|home| format!("{home}/deckfg-diag")))
-            .unwrap_or_else(|_| "/tmp/deckfg-diag".into());
-        let directory = format!("{base}/{}", std::process::id());
-        let _ = std::fs::create_dir_all(&directory);
+        let directory = format!("{}/{}", log_base()?, std::process::id());
+        create_private_directory(&directory);
         self.output_directory = Some(directory.clone());
-        directory
+        Some(directory)
     }
 
     pub(crate) fn append(&mut self, file: &str, text: &str) {
         use std::io::Write;
-        let path = format!("{}/{file}", self.directory());
+        let Some(directory) = self.directory() else { return };
+        let path = format!("{directory}/{file}");
         if let Ok(mut handle) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
             let _ = handle.write_all(text.as_bytes());
         }

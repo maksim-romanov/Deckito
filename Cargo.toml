@@ -11,3 +11,4 @@ version = "0.1.0-alpha.1"
 panic = "unwind"
 lto = "thin"
 codegen-units = 1
+strip = true
