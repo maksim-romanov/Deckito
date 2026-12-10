@@ -8,11 +8,7 @@ const { poster } = Astro.props;
 <section id="compare" class="screen compare" aria-labelledby="headline">
   <div class="screen-inner">
     <header class="screen-head">
-      <p class="eyebrow accent">Deckito · Steam Deck OLED · Red Dead Redemption 2</p>
-      <h1 id="headline">Same game, <span class="accent">three times the frames</span></h1>
-      <p class="lede">
-        Left: only the frames the game rendered. Right: two generated frames between every pair. Drag the handle to compare.
-      </p>
+      <h1 id="headline" class="visually-hidden">Deckito: 30 fps in, 90 fps out</h1>
     </header>
 
     <div
@@ -50,9 +46,9 @@ const { poster } = Astro.props;
           <svg class="icon-pause" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5h3v11H4zM9 2.5h3v11H9z" /></svg>
         </button>
         <div class="segmented" role="group" aria-label="Speed">
-          <button type="button" data-speed="1" aria-pressed="true">1×</button>
-          <button type="button" data-speed="0.5" aria-pressed="false">0.5×</button>
-          <button type="button" data-speed="0.25" aria-pressed="false">0.25×</button>
+          <button type="button" data-speed="0.5" aria-pressed="false">1×</button>
+          <button type="button" data-speed="0.25" aria-pressed="true">0.5×</button>
+          <button type="button" data-speed="0.125" aria-pressed="false">0.25×</button>
         </div>
       </div>
       <div class="controls controls-right" data-controls>
@@ -81,7 +77,7 @@ const { poster } = Astro.props;
         <span class="hint">Ctrl + scroll to zoom · drag to pan · click to jump</span>
         <div class="zoom-box">
           <button type="button" data-timeline-zoom="out" aria-label="Zoom timeline out">−</button>
-          <span data-timeline-zoom-label>6×</span>
+          <span data-timeline-zoom-label>3×</span>
           <button type="button" data-timeline-zoom="in" aria-label="Zoom timeline in">+</button>
           <button type="button" data-timeline-zoom="fit">Fit</button>
         </div>

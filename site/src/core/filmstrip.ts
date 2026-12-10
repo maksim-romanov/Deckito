@@ -2,7 +2,7 @@ import { all, required } from "./dom";
 import { generatedKey, realKey, type Scene, SHOWN_PER_REAL } from "./scene";
 import { clampTimelineZoom, scrollAfterZoom, scrollToFollow, tickAtOffset } from "./timeline-math";
 
-const DEFAULT_ZOOM = 6;
+const DEFAULT_ZOOM = 3;
 const ZOOM_STEP = 1.5;
 const WHEEL_SENSITIVITY = 0.0035;
 const CLICK_SLOP_PIXELS = 4;

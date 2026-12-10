@@ -26,11 +26,11 @@ const SETTLE_EPSILON = 0.002;
 const BUILD_STAGGER_MS = 95;
 const BUILD_DURATION_MS = 620;
 const DIMMED_ALPHA = 0.22;
-const MAX_PIXEL_RATIO = 2;
+const MAX_PIXEL_RATIO = 1.5;
 const SATURATION = 0.85;
 const LIGHTNESS = 0.62;
 
-const DEFAULT_HINT = "Drag to turn it. Click anywhere to put it back.";
+const DEFAULT_HINT = "Drag to turn · Esc to put back";
 const BORDER_COLOURS = LAYER_DEFS.map((layer) => hslToRgb(layer.hue, SATURATION, LIGHTNESS));
 const textureId = (layer: LayerDef, slot: Slot): string => (layer.perSlot ? `${layer.id}:${slot}` : layer.id);
 const easeOutCubic = (amount: number): number => 1 - (1 - amount) ** 3;
@@ -122,7 +122,7 @@ export class LayerStack {
   private startLoading(): void {
     this.needsLoad = false;
     void this.loadImages();
-    this.rebuild();
+    if (!this.built) this.rebuild();
   }
 
   rebuild(): void {
@@ -339,11 +339,17 @@ export class LayerStack {
     if (this.selected < 0) this.hover(this.pick(event));
   }
 
+  /** Picks against the resting poses, so a card that lifts under the pointer cannot flicker the hover. */
   private pick(event: PointerEvent): number {
     const box = this.canvas.getBoundingClientRect();
+    const aspect = box.width / box.height;
+    const count = LAYER_DEFS.length;
+    const resting: StackState = { ...this.state, hover: this.state.hover.map(() => 0) };
+    const context = frameContext(resting, aspect);
+    const poses = Array.from({ length: count }, (_, index) => poseLayer(index, count, resting, aspect, context));
     return pickPose(
       [((event.clientX - box.left) / box.width) * 2 - 1, 1 - ((event.clientY - box.top) / box.height) * 2],
-      this.poses,
+      poses,
     );
   }
 

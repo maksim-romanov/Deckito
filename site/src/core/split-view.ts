@@ -12,7 +12,6 @@ type Drag = { kind: "divider" } | { kind: "pan"; x: number; y: number };
 /** The divider between the two pictures, plus zoom and pan of both at once. */
 export class SplitView {
   split = 0.5;
-  touchedByUser = false;
   private view: ZoomPan = FIT;
   private drag: Drag | null = null;
   private activePointer: number | null = null;
@@ -26,10 +25,14 @@ export class SplitView {
     this.zoomLabel = required(stage, "[data-zoom-label]");
     this.bind();
     this.apply();
+    for (const type of ["pointerdown", "keydown", "wheel"]) {
+      stage.addEventListener(type, () => (this.touchedByUser = true), { capture: true, passive: true });
+    }
   }
 
-  setSplit(value: number, byUser = false): void {
-    if (byUser) this.touchedByUser = true;
+  touchedByUser = false;
+
+  setSplit(value: number): void {
     this.split = Math.min(1, Math.max(0, value));
     this.stage.style.setProperty("--split", `${this.split * 100}%`);
     window.clearTimeout(this.announceTimer);
@@ -75,13 +78,13 @@ export class SplitView {
       this.pressed = { x: event.clientX, y: event.clientY };
       this.drag =
         onDivider || this.view.zoom === 1 ? { kind: "divider" } : { kind: "pan", x: event.clientX, y: event.clientY };
-      if (this.drag.kind === "divider") this.setSplit(this.splitFromPointer(event), true);
+      if (this.drag.kind === "divider") this.setSplit(this.splitFromPointer(event));
     });
     stage.addEventListener("pointermove", (event) => {
       const { drag, pressed } = this;
       if (!drag || !pressed || event.pointerId !== this.activePointer) return;
       if (drag.kind === "divider") {
-        this.setSplit(this.splitFromPointer(event), true);
+        this.setSplit(this.splitFromPointer(event));
       } else if (Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) > DRAG_SLOP_PIXELS) {
         this.view = clampPan(
           { ...this.view, x: this.view.x + event.clientX - drag.x, y: this.view.y + event.clientY - drag.y },
@@ -120,9 +123,9 @@ export class SplitView {
         ArrowUp: KEYBOARD_STEP,
       };
       const move = moves[event.key];
-      if (move !== undefined) this.setSplit(this.split + move, true);
-      else if (event.key === "Home") this.setSplit(0, true);
-      else if (event.key === "End") this.setSplit(1, true);
+      if (move !== undefined) this.setSplit(this.split + move);
+      else if (event.key === "Home") this.setSplit(0);
+      else if (event.key === "End") this.setSplit(1);
       else return;
       event.preventDefault();
     });

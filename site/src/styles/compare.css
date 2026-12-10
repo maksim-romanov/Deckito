@@ -1,5 +1,5 @@
 .compare {
-  --chrome: 396px;
+  --chrome: 300px;
 }
 
 .stage {
@@ -27,6 +27,10 @@
   overflow: hidden;
 }
 
+[data-pane="original"] .zoomed {
+  filter: saturate(0.85) brightness(0.88) contrast(0.88);
+}
+
 .pane-deckito {
   clip-path: inset(0 0 0 var(--split, 50%));
 }
@@ -36,6 +40,7 @@
   inset: 0;
   transform: translate(var(--pan-x, 0px), var(--pan-y, 0px)) scale(var(--zoom, 1));
   transform-origin: 0 0;
+  will-change: transform;
 }
 
 .zoomed canvas,
@@ -70,8 +75,9 @@
 }
 
 .chip b {
-  font-size: 11px;
-  font-weight: 700;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
 }
 
 .chip span {
@@ -86,6 +92,10 @@
   color: var(--real);
   font-size: 12px;
   transform: translateX(-50%);
+}
+
+.stage[data-playing="true"] .chip-counter {
+  display: none;
 }
 
 .stage[data-frame="generated"] .chip-counter {
@@ -157,7 +167,7 @@
   padding: 4px;
   border-radius: 14px;
   background: rgba(10, 11, 13, 0.72);
-  font: 600 13px / 1 var(--mono);
+  font: 600 13px / 1 var(--sans);
 }
 
 .controls-left {
@@ -236,8 +246,8 @@
   max-width: 62ch;
   margin: 0;
   color: var(--soft);
-  font-size: 12px;
-  line-height: 1.35;
+  font-size: 13px;
+  line-height: 1.4;
 }
 
 .timeline {
@@ -269,7 +279,7 @@
   border-radius: 10px;
   box-shadow: inset 0 0 0 1px var(--hair);
   color: var(--soft);
-  font: 600 12px / 1 var(--mono);
+  font: 600 13px / 1 var(--sans);
 }
 
 .zoom-box button {
@@ -308,8 +318,8 @@
 .row-labels p {
   margin: 0;
   color: var(--soft);
-  font: 10.5px / 1.35 var(--mono);
-  letter-spacing: 0.08em;
+  font: 600 11.5px / 1.35 var(--sans);
+  letter-spacing: 0.1em;
   text-transform: uppercase;
 }
 
@@ -386,7 +396,7 @@
   padding: 1px 5px;
   border-radius: 4px;
   background: rgba(0, 0, 0, 0.65);
-  font: 600 10px / 1.3 var(--mono);
+  font: 600 11px / 1.3 var(--sans);
   white-space: nowrap;
 }
 
@@ -456,13 +466,6 @@
   stroke-width: 1.8;
   stroke-linecap: round;
   stroke-linejoin: round;
-  animation: nudge 1.8s ease-in-out infinite;
-}
-
-@keyframes nudge {
-  50% {
-    transform: translateY(3px);
-  }
 }
 
 @media (max-width: 760px) {

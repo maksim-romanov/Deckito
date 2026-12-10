@@ -9,13 +9,11 @@
   --real: #6aa7ff;
   --generated: #ff7a45;
   --radius: 20px;
-  --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font:
-    16px / 1.55 system-ui,
-    -apple-system,
-    "Segoe UI",
-    Roboto,
-    sans-serif;
+  --mono: "JetBrains Mono Variable", ui-monospace, Menlo, monospace;
+  --sans: "Inter Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
+  font: 16px / 1.55 var(--sans);
+  font-feature-settings: "cv11", "ss03";
+  font-variant-numeric: tabular-nums;
 }
 
 * {
@@ -55,8 +53,8 @@ button {
 .eyebrow {
   margin: 0 0 6px;
   color: var(--soft);
-  font: 12px / 1.4 var(--mono);
-  letter-spacing: 0.14em;
+  font: 600 12px / 1.4 var(--sans);
+  letter-spacing: 0.1em;
   text-transform: uppercase;
 }
 
@@ -68,9 +66,10 @@ button {
 h1,
 h2 {
   margin: 0 0 8px;
-  font-size: clamp(26px, 3.2vw, 38px);
-  line-height: 1.1;
-  letter-spacing: -0.025em;
+  font-size: clamp(28px, 3.4vw, 44px);
+  font-weight: 650;
+  line-height: 1.08;
+  letter-spacing: -0.035em;
 }
 
 .lede {
@@ -170,7 +169,7 @@ kbd {
   padding: 7px 12px;
   border-radius: 12px;
   background: rgba(10, 11, 13, 0.72);
-  font: 600 12px / 1.25 var(--mono);
+  font: 600 12px / 1.25 var(--sans);
   pointer-events: none;
 }
 

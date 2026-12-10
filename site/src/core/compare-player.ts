@@ -8,8 +8,8 @@ import { SplitView } from "./split-view";
 
 const LOOK_AHEAD_TICKS = 9;
 const START_READY_TICKS = 4;
-const FULL_SPEED_RATE = 85;
-const SLOW_SPEED = 0.25;
+const TICKS_PER_SECOND = 90;
+const DEFAULT_SPEED = 0.25;
 const INTRO_SWEEP_MS = 2600;
 const MAX_FRAME_GAP_SECONDS = 0.1;
 
@@ -39,13 +39,14 @@ export class ComparePlayer {
   private store: FrameStore | null = null;
   private stopStoreListener = (): void => {};
   private leftMode: LeftMode = "original";
-  private speed = 1;
+  private speed = DEFAULT_SPEED;
   private refreshRate = 0;
   private visible = false;
   private started = false;
   private buffering = false;
-  private paintedTick = -1;
   private introStarted = false;
+  private paintedTick = -1;
+  private wantedTick = -1;
   private frameRequest = 0;
   private lastTimestamp = 0;
   private readonly reducedMotion = prefersReducedMotion();
@@ -80,6 +81,7 @@ export class ComparePlayer {
     this.started = false;
     this.buffering = false;
     this.paintedTick = -1;
+    this.wantedTick = -1;
     this.original.forget();
     this.deckito.forget();
     this.poster.src = scene.url(realKey(0));
@@ -102,7 +104,21 @@ export class ComparePlayer {
 
   setRefreshRate(rate: number): void {
     this.refreshRate = rate;
-    this.setSpeed(rate >= FULL_SPEED_RATE ? 1 : SLOW_SPEED);
+    this.updateNote();
+  }
+
+  private startIntroSweep(): void {
+    if (this.introStarted) return;
+    this.introStarted = true;
+    const started = performance.now();
+    const sweep = (now: number): void => {
+      if (this.split.touchedByUser) return;
+      const progress = Math.min((now - started) / INTRO_SWEEP_MS, 1);
+      this.split.setSplit(0.5 + 0.3 * Math.sin(progress * Math.PI * 2) * (1 - progress * 0.2));
+      if (progress < 1) requestAnimationFrame(sweep);
+      else this.split.setSplit(0.5);
+    };
+    requestAnimationFrame(sweep);
   }
 
   private setSpeed(speed: number): void {
@@ -115,13 +131,10 @@ export class ComparePlayer {
   }
 
   private updateNote(): void {
-    const slowScreen = this.refreshRate > 0 && this.refreshRate < FULL_SPEED_RATE;
-    this.note.hidden = !slowScreen;
-    if (!slowScreen) return;
-    this.note.textContent =
-      this.speed < 1
-        ? `Your screen refreshes ${this.refreshRate} times a second and cannot show 90, so the clip runs slower: every frame stays visible.`
-        : `Your screen refreshes ${this.refreshRate} times a second, so at full speed some of the 90 frames are skipped. Slow it down to see them all.`;
+    const skipsFrames = this.refreshRate > 0 && TICKS_PER_SECOND * this.speed > this.refreshRate;
+    this.note.hidden = !skipsFrames;
+    if (skipsFrames)
+      this.note.textContent = `Display ${this.refreshRate} Hz: frames are skipped at this speed. Pick a slower one.`;
   }
 
   private setLeftMode(mode: LeftMode): void {
@@ -142,6 +155,7 @@ export class ComparePlayer {
     if (this.clock) this.clock.playing = playing;
     this.playButton.setAttribute("aria-pressed", String(playing));
     this.playButton.setAttribute("aria-label", playing ? "Pause" : "Play");
+    this.stage.dataset["playing"] = String(playing);
   }
 
   private toggle(): void {
@@ -216,7 +230,10 @@ export class ComparePlayer {
       this.showStatus("Loading frames…");
     }
     this.paint();
-    store.want(scene.keysFrom(clock.tick, LOOK_AHEAD_TICKS));
+    if (clock.tick !== this.wantedTick) {
+      this.wantedTick = clock.tick;
+      store.want(scene.keysFrom(clock.tick, LOOK_AHEAD_TICKS));
+    }
     if (clock.playing && this.visible) this.requestFrame();
     else this.lastTimestamp = 0;
   }
@@ -254,20 +271,6 @@ export class ComparePlayer {
       this.counter.textContent = generated ? `new ${position.slot}/${SHOWN_PER_REAL}` : `real ${position.real}`;
       this.stage.dataset["frame"] = generated ? "generated" : "real";
     }
-  }
-
-  private startIntroSweep(): void {
-    if (this.introStarted) return;
-    this.introStarted = true;
-    const started = performance.now();
-    const sweep = (now: number): void => {
-      if (this.split.touchedByUser) return;
-      const progress = Math.min((now - started) / INTRO_SWEEP_MS, 1);
-      this.split.setSplit(0.5 + 0.3 * Math.sin(progress * Math.PI * 2) * (1 - progress * 0.2));
-      if (progress < 1) requestAnimationFrame(sweep);
-      else this.split.setSplit(0.5);
-    };
-    requestAnimationFrame(sweep);
   }
 
   private bind(): void {

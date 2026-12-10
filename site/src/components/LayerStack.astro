@@ -3,9 +3,7 @@
 <section id="layers" class="screen layers" aria-labelledby="layers-headline">
   <div class="screen-inner">
     <header class="screen-head">
-      <p class="eyebrow accent">Take it apart</p>
-      <h2 id="layers-headline">The ten layers behind one new frame</h2>
-      <p class="lede">Watch it build. Hover a layer to light it up, click to pull it out, drag to turn it.</p>
+      <h2 id="layers-headline" class="visually-hidden">One generated frame, ten layers</h2>
       <div class="head-actions">
         <button class="pill" type="button" data-rebuild>
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.8-3.8M13 2.5v3h-3" /></svg>
@@ -32,17 +30,13 @@
         <p class="eyebrow layer-eyebrow" data-info-eyebrow></p>
         <h3 data-info-title></h3>
         <p data-info-text></p>
-        <p class="hint-accent" data-info-hint hidden>Drag to turn it. Click anywhere to put it back.</p>
+        <p class="hint-accent" data-info-hint hidden>Drag to turn · Esc to put back</p>
       </div>
       <p class="status" data-status role="status" hidden>Loading layers…</p>
       <p class="visually-hidden" data-announce aria-live="polite"></p>
     </div>
 
-    <p class="footnote">
-      <b>Look at the edges.</b> Where something moves fast, a thin double contour can appear in generated frames. Frames:
-      real 1280×800 captures from a Steam Deck OLED (shown at 960×600), Red Dead Redemption 2 through Proton. The
-      generated frames come from the same generator the layer runs, offline on those captures.
-    </p>
+    <p class="footnote">Captures: 1280×800 Steam Deck OLED, RDR2 via Proton, shown at 960×600. Generated offline with the layer's generator.</p>
   </div>
 </section>
 

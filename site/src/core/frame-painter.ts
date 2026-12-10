@@ -4,7 +4,7 @@ export class FramePainter {
   private paintedKey = "";
 
   constructor(readonly canvas: HTMLCanvasElement) {
-    const context = canvas.getContext("2d", { alpha: false });
+    const context = canvas.getContext("2d", { alpha: false, desynchronized: true });
     if (!context) throw new Error("2d canvas is not available");
     this.context = context;
   }
