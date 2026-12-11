@@ -8,7 +8,7 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, "");
 const catalog = sceneCatalog(base);
 const title = "Deckito: frame generation for the Steam Deck, 60 or 90 fps";
 const description =
-  "Open-source frame generation for the Steam Deck, built and tested on the OLED model. A native Vulkan layer that turns 30 fps into 60 or 90 fps in Red Dead Redemption 2 with the game's own depth and motion vectors: native resolution, no blur. Compare it side by side.";
+  "Vulkan frame generation layer for the Steam Deck. Uses the game's depth and motion vectors to output up to 60 or 90 Hz at native resolution. Compare real and generated frames side by side.";
 const canonical = new URL(`${base}/`, Astro.site).href;
 const preview = new URL(`${base}/og.jpg`, Astro.site).href;
 const structuredData = JSON.stringify({

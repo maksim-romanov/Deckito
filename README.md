@@ -3,7 +3,7 @@
 # Deckito
 
 Frame generation for the Steam Deck.<br>
-30 real fps in, 60 or 90 fps out, at native resolution.
+Holds a target fps up to your screen's refresh rate (60 or 90 Hz), at native resolution.
 
 [![CI](https://img.shields.io/github/actions/workflow/status/maksim-romanov/Deckito/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/maksim-romanov/Deckito/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
@@ -23,8 +23,9 @@ Frame generation for the Steam Deck.<br>
 
 Deckito is a Vulkan layer that inserts generated frames between the real ones. Most frame generators see only the finished picture, so they guess motion and smear the outlines of moving objects. Deckito reads the depth and motion vectors the game already renders and builds each new frame from them. Edges stay sharp and the picture stays at native 1280x800, with no upscaler.
 
-- **×2 and ×3.** One or two generated frames per real pair: 30 to 60 fps, or 30 to 90 fps on a 90 Hz screen.
-- **Per-game settings.** Each game has a profile with its pacing, overlay and HUD regions. The layer finds the game's depth and motion buffers with a built-in search tuned on Red Dead Redemption 2, the only supported game. Other games that ship FSR 2 are the natural next targets: they already render the depth and motion vectors Deckito needs. Each one needs testing and, most likely, changes to that search.
+- **Auto or fixed.** Set a target fps, capped at the display's refresh rate (60 or 90 Hz). Auto mode steps between no generation, ×2 and ×3 to hold it; the experimental `exact_fill` adds exactly the missing frames. Or fix ×2 (30 to 60 fps) or ×3 (30 to 90 fps on a 90 Hz screen).
+- **Per-game settings.** Each game has a profile with its pacing, overlay and HUD regions.
+- **Built for games with FSR or DLSS.** They already render the depth and motion vectors Deckito needs. I have tested only Red Dead Redemption 2, which is why this is alpha. The built-in search for those buffers is tuned on RDR2, so other games may need changes to it.
 - **Decky Loader plugin.** Turn it on per game, set a target fps, watch live frame timings.
 
 ## Why Deckito
