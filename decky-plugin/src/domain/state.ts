@@ -9,8 +9,6 @@ export interface State {
   target_fps: number;
   real_limit: number;
   overlay: boolean;
-  real_fps: number | null;
-  shown_fps: number | null;
   hook_ms: number | null;
   lost_percent: number | null;
   started_factor: number | null;

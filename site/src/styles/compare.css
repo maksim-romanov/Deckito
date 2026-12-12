@@ -2,6 +2,10 @@
   --chrome: 300px;
 }
 
+.compare .screen-inner {
+  max-width: none;
+}
+
 .stage {
   position: relative;
   width: min(100%, calc((100dvh - var(--chrome)) * 1.6));
@@ -12,6 +16,7 @@
   background: #000;
   isolation: isolate;
   touch-action: pan-y;
+  -webkit-user-select: none;
   user-select: none;
 }
 
@@ -364,6 +369,7 @@
   cursor: grab;
   scrollbar-width: thin;
   scrollbar-color: #3a3f48 transparent;
+  -webkit-user-select: none;
   user-select: none;
 }
 

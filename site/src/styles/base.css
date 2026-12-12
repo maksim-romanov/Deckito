@@ -228,3 +228,9 @@ kbd {
     /* biome-ignore-end lint/complexity/noImportantStyles: reduced motion */
   }
 }
+
+html[data-selection-locked] {
+  -webkit-user-select: none;
+  user-select: none;
+  cursor: grabbing;
+}

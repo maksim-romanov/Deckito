@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  addedFps,
   evenRhythm,
   imagesNeeded,
   manualLabel,
@@ -21,8 +20,6 @@ const state = (patch: Partial<State> = {}): State => ({
   target_fps: 60,
   real_limit: 30,
   overlay: false,
-  real_fps: 30,
-  shown_fps: 90,
   hook_ms: null,
   lost_percent: null,
   started_factor: null,
@@ -80,13 +77,5 @@ describe("mode line", () => {
     expect(modeLine(state({ auto: true, auto_level: null }))).toBe("Auto · starting");
     expect(modeLine(state({ auto: true, auto_level: 0 }))).toBe("Auto · game is fast enough");
     expect(modeLine(state({ auto: true, auto_level: 2 }))).toBe("Auto · 3x");
-  });
-});
-
-describe("added frame rate", () => {
-  it("is the shown minus the real rate, never negative, and unknown without both", () => {
-    expect(addedFps(state({ real_fps: 30, shown_fps: 89.6 }))).toBe(60);
-    expect(addedFps(state({ real_fps: 40, shown_fps: 30 }))).toBe(0);
-    expect(addedFps(state({ real_fps: null }))).toBeNull();
   });
 });

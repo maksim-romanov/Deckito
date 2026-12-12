@@ -5,4 +5,5 @@ export interface App {
   controller: PanelController;
   backend: Backend;
   launchOptions: LaunchOptionsPort;
+  version: string;
 }

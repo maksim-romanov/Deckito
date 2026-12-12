@@ -1,3 +1,4 @@
+import { version } from "../package.json";
 import type { App } from "./application/app";
 import { PanelController } from "./application/panel-controller";
 import { createConsoleLogger } from "./infrastructure/console-logger";
@@ -14,5 +15,5 @@ export const composeApp = (): App => {
     logger: createConsoleLogger(),
     scheduler: createTimerScheduler(),
   });
-  return { controller, backend, launchOptions: createSteamLaunchOptions() };
+  return { controller, backend, launchOptions: createSteamLaunchOptions(), version };
 };

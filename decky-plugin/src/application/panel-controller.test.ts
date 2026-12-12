@@ -12,8 +12,6 @@ const initial: State = {
   target_fps: 60,
   real_limit: 45,
   overlay: false,
-  real_fps: null,
-  shown_fps: null,
   hook_ms: null,
   lost_percent: null,
   started_factor: null,

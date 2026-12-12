@@ -31,11 +31,6 @@ export const modeLine = (state: State): string => {
   return `Auto · ${state.auto_level + 1}x`;
 };
 
-export const addedFps = (state: State): number | null =>
-  state.real_fps !== null && state.shown_fps !== null
-    ? Math.max(0, Math.round(state.shown_fps - state.real_fps))
-    : null;
-
 export const targetFromNotch = (index: number): number => TARGET_MIN + index * TARGET_STEP;
 
 export const notchFromTarget = (fps: number): number => (fps - TARGET_MIN) / TARGET_STEP;

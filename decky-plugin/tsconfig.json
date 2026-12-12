@@ -17,8 +17,9 @@
     "verbatimModuleSyntax": true,
     "isolatedModules": true,
     "esModuleInterop": true,
+    "resolveJsonModule": true,
     "skipLibCheck": true
   },
-  "include": ["src", "vitest.config.ts"],
+  "include": ["src", "package.json", "vitest.config.ts"],
   "exclude": ["node_modules"]
 }

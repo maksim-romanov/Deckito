@@ -1,4 +1,5 @@
 import { all, required } from "../dom";
+import { lockSelection } from "./selection-lock";
 import { clampPan, FIT, type ZoomPan, zoomAt } from "./zoom-pan";
 
 const KEYBOARD_STEP = 0.02;
@@ -15,6 +16,7 @@ export class SplitView {
   private view: ZoomPan = FIT;
   private drag: Drag | null = null;
   private activePointer: number | null = null;
+  private unlockSelection: (() => void) | null = null;
   private pressed: { x: number; y: number } | null = null;
   private announceTimer = 0;
   private readonly divider: HTMLElement;
@@ -74,6 +76,7 @@ export class SplitView {
       const onDivider = (event.target as Element).closest(".divider") !== null;
       if (event.pointerType === "touch" && !onDivider && this.view.zoom === 1) return;
       stage.setPointerCapture(event.pointerId);
+      this.unlockSelection = lockSelection();
       this.activePointer = event.pointerId;
       this.pressed = { x: event.clientX, y: event.clientY };
       this.drag =
@@ -101,6 +104,8 @@ export class SplitView {
       this.drag = null;
       this.pressed = null;
       this.activePointer = null;
+      this.unlockSelection?.();
+      this.unlockSelection = null;
     };
     stage.addEventListener("pointerup", release);
     stage.addEventListener("pointercancel", release);

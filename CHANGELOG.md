@@ -2,6 +2,17 @@
 
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.1.1]
+
+### Added
+- Up to four generated frames between real ones (×4), and burst recording for quality checks.
+- The plugin shows its version in the panel title.
+
+### Changed
+- The plugin panel no longer shows frame rates; they stay in the overlay.
+- Dragging the comparison divider or the timeline on the website no longer selects page text.
+- Layer, quality tooling and both frontends were reorganised into layers with stricter checks; recorded output is unchanged.
+
 ## [0.1.0]
 
 First public release. Alpha quality: tested on one Steam Deck OLED, SteamOS 3.9, with Red Dead Redemption 2 on its native Vulkan path.

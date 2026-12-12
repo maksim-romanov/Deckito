@@ -1,6 +1,7 @@
 import { all, required } from "../dom";
 import { clampTimelineZoom, scrollAfterZoom, scrollToFollow, tickAtOffset } from "../math/timeline-math";
 import { generatedKey, realKey, type Scene, SHOWN_PER_REAL } from "../model/scene";
+import { lockSelection } from "./selection-lock";
 
 const DEFAULT_ZOOM = 3;
 const ZOOM_STEP = 1.5;
@@ -31,6 +32,7 @@ export class Filmstrip {
   private followPausedUntil = 0;
   private pressed: { x: number; scroll: number; moved: boolean } | null = null;
   private scrubbing = false;
+  private unlockSelection: (() => void) | null = null;
   private lastPosition = 0;
   private announcedTick = -1;
 
@@ -201,6 +203,7 @@ export class Filmstrip {
       { passive: false },
     );
     scroller.addEventListener("pointerdown", (event) => {
+      this.unlockSelection = lockSelection();
       if ((event.target as Element).closest("[data-playhead]")) {
         this.scrubbing = true;
         scroller.setPointerCapture(event.pointerId);
@@ -228,6 +231,8 @@ export class Filmstrip {
         this.callbacks.seek(this.tickFromPointer(event));
       this.pressed = null;
       this.scrubbing = false;
+      this.unlockSelection?.();
+      this.unlockSelection = null;
     };
     scroller.addEventListener("pointerup", finish);
     scroller.addEventListener("pointercancel", finish);
