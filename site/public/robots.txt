@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://maksim-romanov.github.io/Deckito/sitemap.txt
+Sitemap: https://maksim-romanov.github.io/Deckito-LFG/sitemap.txt

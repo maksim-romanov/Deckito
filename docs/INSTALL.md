@@ -3,10 +3,10 @@
 On the Deck, in Desktop Mode, run in a terminal:
 
 ```sh
-curl -fsSL https://github.com/maksim-romanov/Deckito/releases/latest/download/install.sh | bash
+curl -fsSL https://github.com/maksim-romanov/Deckito-LFG/releases/latest/download/install.sh | bash
 ```
 
-The script downloads the [latest release](https://github.com/maksim-romanov/Deckito/releases/latest), checks it against its `.sha256` file and runs the installer inside. It installs the Decky plugin when `~/homebrew/plugins` exists. Run it again to update.
+The script downloads the [latest release](https://github.com/maksim-romanov/Deckito-LFG/releases/latest), checks it against its `.sha256` file and runs the installer inside. It installs the Decky plugin when `~/homebrew/plugins` exists. Run it again to update.
 
 | Variable or argument | Effect |
 |---|---|
@@ -14,7 +14,7 @@ The script downloads the [latest release](https://github.com/maksim-romanov/Deck
 | `… \| bash -s -- --layer-only` | skip the plugin |
 | `… \| bash -s -- --with-plugin` | force the plugin |
 
-The plugin also installs by hand: download `deckito-control.zip` from the release, then in Decky open Settings, Developer, Install Plugin from Zip. Release files carry build provenance: `gh attestation verify <file> --repo maksim-romanov/Deckito`.
+The plugin also installs by hand: download `deckito-control.zip` from the release, then in Decky open Settings, Developer, Install Plugin from Zip. Release files carry build provenance: `gh attestation verify <file> --repo maksim-romanov/Deckito-LFG`.
 
 The installer inside the archive checks the files against `SHA256SUMS` before it uses sudo, and refuses to run while a game with a profile is open.
 

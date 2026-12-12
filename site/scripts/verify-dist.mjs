@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 const DIST = new URL("../dist/", import.meta.url).pathname;
-const BASE = "/Deckito/";
+const BASE = "/Deckito-LFG/";
 const failures = [];
 
 const walk = (directory) =>

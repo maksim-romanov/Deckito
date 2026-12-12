@@ -1,11 +1,11 @@
 #!/bin/bash
 # Downloads a Deckito release, verifies it and runs its installer. Run it on the Deck:
-#   curl -fsSL https://github.com/maksim-romanov/Deckito/releases/latest/download/install.sh | bash
+#   curl -fsSL https://github.com/maksim-romanov/Deckito-LFG/releases/latest/download/install.sh | bash
 #   VERSION=v0.1.0 ... | bash                   a specific release
 #   ... | bash -s -- --with-plugin|--layer-only   override the default (plugin when Decky is installed)
 set -euo pipefail
 
-repository="maksim-romanov/Deckito"
+repository="maksim-romanov/Deckito-LFG"
 asset="deckito-linux-x86_64.tar.gz"
 version="${VERSION:-latest}"
 if [ "$version" = latest ]; then

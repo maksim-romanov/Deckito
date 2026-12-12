@@ -2,7 +2,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 
 const DIST = new URL("../dist/", import.meta.url);
-const BASE = "/Deckito/";
+const BASE = "/Deckito-LFG/";
 const BUDGET_KB = { script: 18, html: 12, firstLoad: 160 };
 
 const kilobytes = (bytes) => bytes / 1024;

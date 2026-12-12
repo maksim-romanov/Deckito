@@ -1,9 +1,9 @@
 # Deckito landing page
 
-Astro 7, strict TypeScript, hand-written WebGL2, no UI framework. Live: https://maksim-romanov.github.io/Deckito/
+Astro 7, strict TypeScript, hand-written WebGL2, no UI framework. Live: https://maksim-romanov.github.io/Deckito-LFG/
 
 ```sh
-pnpm install && pnpm dev     # http://localhost:4321/Deckito/
+pnpm install && pnpm dev     # http://localhost:4321/Deckito-LFG/
 pnpm lint && pnpm check && pnpm test && pnpm build && pnpm verify && pnpm budget
 ```
 

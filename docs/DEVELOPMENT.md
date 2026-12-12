@@ -26,7 +26,7 @@ The `release` workflow builds the archive, the Decky plugin zip and `install.sh`
 ## Landing page
 
 ```sh
-cd site && pnpm install && pnpm dev     # http://localhost:4321/Deckito/
+cd site && pnpm install && pnpm dev     # http://localhost:4321/Deckito-LFG/
 pnpm lint && pnpm check && pnpm test && pnpm build && pnpm verify && pnpm budget
 ```
 
