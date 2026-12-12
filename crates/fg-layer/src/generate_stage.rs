@@ -3,19 +3,30 @@ use ash::vk::Handle;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-use crate::state::*;
-use crate::swapchain::*;
-use crate::{config, generate, pacing};
+use crate::dump::swapchain_extent;
+use crate::dump::swapchain_images;
+use crate::generate;
+use crate::registry::dispatch_key;
+use crate::state::lock;
+use fg_core::stats::{bump, stats};
+use fg_core::{config, pacing};
 
 /// The generated frames per real frame this swapchain can serve: what the profile asks for,
 /// limited by the images the swapchain was created with.
 pub(crate) unsafe fn created_factor(info: *const vk::PresentInfoKHR<'_>) -> pacing::Factor {
-    if (*info).swapchain_count == 0 {
+    // SAFETY: the caller passes the present info it received from the game, valid for this call.
+    let swapchain_count = unsafe { (*info).swapchain_count };
+    if swapchain_count == 0 {
         return pacing::Factor::SINGLE;
     }
+    // SAFETY: the same present info is valid and swapchain_count > 0.
+    let swapchains = unsafe { (*info).p_swapchains };
+    // SAFETY: swapchain_count > 0, so p_swapchains points to at least one handle.
+    let swapchain = unsafe { *swapchains };
     lock()
+        .devices
         .swapchain_factors
-        .get(&(*(*info).p_swapchains).as_raw())
+        .get(&swapchain.as_raw())
         .copied()
         .unwrap_or(pacing::Factor::SINGLE)
 }
@@ -25,7 +36,8 @@ pub(crate) unsafe fn effective_factor(
     info: *const vk::PresentInfoKHR<'_>,
 ) -> pacing::Factor {
     let requested = profile.factor();
-    let created = created_factor(info);
+    // SAFETY: the caller's present info is valid for this call, as created_factor requires.
+    let created = unsafe { created_factor(info) };
     if created.generated() < requested.generated() {
         created
     } else {
@@ -35,6 +47,22 @@ pub(crate) unsafe fn effective_factor(
 
 /// Generates the frame between the two newest copies. Returns the semaphore the present must
 /// wait on instead of `wait`, or `None` when nothing was generated (`wait` is then untouched).
+/// The first swapchain of a present info and its image index.
+///
+/// # Safety
+/// `info` must be valid and carry at least one swapchain.
+unsafe fn first_target(info: *const vk::PresentInfoKHR<'_>) -> (vk::SwapchainKHR, u32) {
+    // SAFETY: `info` is valid for this call.
+    let swapchains = unsafe { (*info).p_swapchains };
+    // SAFETY: swapchain_count > 0, so p_swapchains points to at least one handle.
+    let swapchain = unsafe { *swapchains };
+    // SAFETY: `info` is valid for this call.
+    let image_indices = unsafe { (*info).p_image_indices };
+    // SAFETY: p_image_indices holds one index per swapchain, and there is at least one.
+    let image_index = unsafe { *image_indices };
+    (swapchain, image_index)
+}
+
 pub(crate) unsafe fn generate_frame(
     queue: vk::Queue,
     info: *const vk::PresentInfoKHR<'_>,
@@ -42,20 +70,22 @@ pub(crate) unsafe fn generate_frame(
     schedule: &pacing::Schedule,
     profile: &config::Profile,
 ) -> Option<vk::Semaphore> {
-    if schedule.generated == 0 {
+    let needed = schedule.generated + usize::from(schedule.replace_real.is_some());
+    if needed == 0 {
         return None;
     }
     let key = dispatch_key(queue.as_raw());
     let (tools, family, format, store, generator) = {
         let mut state = lock();
-        if state.generate_disabled {
+        if state.generation.generate_disabled {
             return None;
         }
-        let tools = state.tools.get(&key).cloned()?;
-        let family = state.queue_families.get(&queue.as_raw()).copied()?;
-        let (format, _) = swapchain_extent(&state, info)?;
-        let store = state.store.take()?;
-        let generator = state.generator.take();
+        let tools = state.devices.tools.get(&key).cloned()?;
+        let family = state.tracking.queue_families.get(&queue.as_raw()).copied()?;
+        // SAFETY: the caller's present info is valid for this call and the state lock is held.
+        let (format, _) = unsafe { swapchain_extent(&state.devices.swapchains, info) }?;
+        let store = state.copying.store.take()?;
+        let generator = state.generation.generator.take();
         (tools, family, format, store, generator)
     };
     let mut generator = generator;
@@ -68,45 +98,58 @@ pub(crate) unsafe fn generate_frame(
         }
         if generator
             .as_ref()
-            .is_some_and(|existing| existing.store_id != store.id || existing.slots < schedule.generated)
+            .is_some_and(|existing| existing.store_id != store.id || existing.slots < needed)
         {
-            let _ = tools.device.queue_wait_idle(queue);
+            // SAFETY: the caller holds QUEUE_LOCK, so nothing else submits to this queue.
+            let _ = unsafe { tools.device.queue_wait_idle(queue) };
             if let Some(mut stale) = generator.take() {
-                stale.destroy(&tools.device);
+                // SAFETY: the queue is idle, so the stale generator's resources are not in use.
+                unsafe { stale.destroy(&tools.device) };
             }
         }
         if generator.is_none() {
             let started = Instant::now();
-            generator = Some(generate::Generator::new(
-                &tools.device,
-                &tools.memory,
-                family,
-                &store,
-                created_factor(info).generated().max(schedule.generated),
-            )?);
+            // SAFETY: the caller's present info is valid for this call.
+            let created = unsafe { created_factor(info) };
+            let slots = (created.generated() + usize::from(profile.fill_even)).max(needed);
+            // SAFETY: device, memory and family come from the tools of this queue's device.
+            let created_generator =
+                unsafe { generate::Generator::new(&tools.device, &tools.memory, family, &store, slots) }?;
+            generator = Some(created_generator);
             let line = format!(
                 "generator created in {:.1} ms\n",
                 started.elapsed().as_secs_f64() * 1000.0
             );
             lock().append("layer.log", &line);
         }
-        let images = swapchain_images(&tools, *(*info).p_swapchains)?;
+        // SAFETY: the present info is valid and carries at least one swapchain here.
+        let (swapchain, image_index) = unsafe { first_target(info) };
+        // SAFETY: the swapchain belongs to the device the tools were created for.
+        let images = unsafe { swapchain_images(&tools, swapchain) }?;
         let image = *images
-            .get(*(*info).p_image_indices as usize)
+            .get(image_index as usize)
             .ok_or("swapchain image index out of range")?;
         static FIRST_LOGGED: AtomicBool = AtomicBool::new(false);
+        let mut positions = [0.0f32; fg_gpu::MAX_SLOTS];
+        positions[..schedule.generated].copy_from_slice(&schedule.t[..schedule.generated]);
+        if let Some(t) = schedule.replace_real {
+            positions[schedule.generated] = t;
+        }
         let started = Instant::now();
-        let generated = generator.as_mut().unwrap().generate(
-            &tools.device,
-            tools.timestamp_period,
-            queue,
-            &store,
-            image,
-            format,
-            wait,
-            &schedule.t[..schedule.generated],
-            profile,
-        );
+        // SAFETY: the caller holds QUEUE_LOCK; the store, image and wait semaphore are live for this present.
+        let generated = unsafe {
+            generator.as_mut().unwrap().generate(
+                &tools.device,
+                tools.timestamp_period,
+                queue,
+                &store,
+                image,
+                format,
+                wait,
+                &positions[..needed],
+                profile,
+            )
+        };
         if !FIRST_LOGGED.swap(true, Ordering::Relaxed) {
             let line = format!(
                 "first generation took {:.1} ms\n",
@@ -114,19 +157,22 @@ pub(crate) unsafe fn generate_frame(
             );
             lock().append("layer.log", &line);
         }
-        generated.map(Some)
+        if matches!(generated, Ok(None)) {
+            bump(&stats().generation_skipped);
+        }
+        generated
     })();
     let mut state = lock();
-    state.store = Some(store);
-    state.generator = generator;
+    state.copying.store = Some(store);
+    state.generation.generator = generator;
     match outcome {
         Ok(semaphore) => semaphore,
         Err(error) => {
-            state.generate_failures += 1;
-            let failures = state.generate_failures;
+            state.generation.generate_failures += 1;
+            let failures = state.generation.generate_failures;
             state.append("layer.log", &format!("generate failed ({failures}): {error}\n"));
             if failures >= 5 {
-                state.generate_disabled = true;
+                state.generation.generate_disabled = true;
             }
             None
         }

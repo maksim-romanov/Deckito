@@ -1,0 +1,8 @@
+too-many-lines-threshold = 100
+too-many-arguments-threshold = 7
+cognitive-complexity-threshold = 25
+max-struct-bools = 3
+max-fn-params-bools = 3
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+excessive-nesting-threshold = 6

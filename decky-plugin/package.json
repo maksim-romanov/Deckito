@@ -6,7 +6,13 @@
   "scripts": {
     "build": "rollup -c",
     "lint": "biome check .",
-    "format": "biome check --write ."
+    "format": "biome check --write .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "coverage": "vitest run --coverage",
+    "spell": "cspell --config ../cspell.json --no-progress \"src/**\"",
+    "knip": "knip --no-config-hints",
+    "verify": "pnpm lint && pnpm typecheck && pnpm spell && pnpm knip && pnpm coverage && pnpm build"
   },
   "license": "MIT",
   "devDependencies": {
@@ -17,8 +23,12 @@
     "@types/react": "19.1.1",
     "@types/react-dom": "19.1.1",
     "@types/webpack": "^5.28.5",
+    "@vitest/coverage-v8": "^5.1.2",
+    "cspell": "^10.7.0",
+    "knip": "^6.55.0",
     "rollup": "^4.53.3",
-    "typescript": "^5.6.2"
+    "typescript": "^5.6.2",
+    "vitest": "^5.1.2"
   },
   "dependencies": {
     "@decky/api": "^1.1.3",

@@ -1,7 +1,7 @@
-import { ComparePlayer } from "../core/compare-player";
 import { required } from "../core/dom";
-import { measureRefreshRate } from "../core/refresh-rate";
-import { onSceneChange, onSceneFailure } from "../core/scene-events";
+import { ComparePlayer } from "../core/player/compare-player";
+import { measureRefreshRate } from "../core/player/refresh-rate";
+import { onSceneChange, onSceneFailure } from "../core/player/scene-events";
 
 const player = new ComparePlayer(required(document, "#compare"));
 onSceneChange((scene) => player.setScene(scene));

@@ -6,67 +6,49 @@ use std::time::{Duration, Instant};
 use crate::copy_stage::copy_inputs;
 use crate::frame_report::finish_frame;
 use crate::generate_stage::{effective_factor, generate_frame};
-use crate::guard;
-use crate::limiter::limit_frame;
-use crate::registry::*;
+use crate::registry::device_fns;
 use crate::schedule::{present_scheduled, presenter};
-use crate::state::*;
-use crate::stats::{bump, stats};
-use crate::sync::*;
-use crate::{config, pacing};
-
-pub(crate) fn profile() -> config::Profile {
-    let mut state = lock();
-    let refresh = state.frame.is_multiple_of(60);
-    let mut new_header = None;
-    let mut new_error = None;
-    let file = state.profile.get_or_insert_with(|| {
-        let home = std::env::var("HOME").unwrap_or_default();
-        let process_name = std::fs::read_to_string("/proc/self/comm").unwrap_or_default();
-        let path = config::profile_path(std::env::var("DECKFG_PROFILE").ok(), &home, &process_name);
-        let header = format!(
-            "layer build={} pid={} process={} profile={}\n",
-            env!("DECKFG_BUILD"),
-            std::process::id(),
-            process_name.trim(),
-            path.display(),
-        );
-        new_header = Some(header);
-        config::ProfileFile::new(path)
-    });
-    if refresh {
-        file.refresh();
-    }
-    new_error = new_error.or_else(|| file.take_error());
-    let current = file.current().clone();
-    if let Some(header) = new_header {
-        state.append("layer.log", &header);
-    }
-    if let Some(error) = new_error {
-        state.append("layer.log", &format!("profile error, generation off: {error}\n"));
-    }
-    drop(state);
-    set_present_active(current.mode == config::Mode::Present, crate::lifetime::flush_presents);
-    current
-}
-
-/// Set once the layer has submitted work that consumed the game's present wait semaphores or has
-/// queued a present; from then on the game's original present can no longer be issued safely.
-static LAYER_SUBMITTED: AtomicBool = AtomicBool::new(false);
-
-pub(crate) fn mark_submitted() {
-    LAYER_SUBMITTED.store(true, Ordering::Relaxed);
-}
+use crate::state::lock;
+use crate::sync::{queue_guard, LAST_PRESENT, LAYER_SUBMITTED};
+use fg_core::guard;
+use fg_core::stats::{bump, stats};
+use fg_core::{config, pacing};
 
 /// Generated frames of the previous present: after a factor change the queue still holds jobs of
 /// the old shape, so the backlog limit follows the smaller of the two.
 static PREVIOUS_GENERATED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 static PASSTHROUGH: AtomicBool = AtomicBool::new(false);
+static FILL_CAP_NOTED: AtomicBool = AtomicBool::new(false);
+
+fn note_fill_capped(created: usize) {
+    if !FILL_CAP_NOTED.swap(true, Ordering::Relaxed) {
+        lock().append(
+            "layer.log",
+            &format!("fill_cap: the swapchain was created for {created} generated frames, restart the game to get 3\n"),
+        );
+    }
+}
 
 const MAX_FRAMES_IN_FLIGHT: u64 = 2;
 
 const BACKLOG_PATIENCE: Duration = Duration::from_millis(100);
+
+fn limit_frame(profile: &config::Profile) {
+    let delay = {
+        let mut state = lock();
+        let now = Instant::now();
+        fg_core::limiter::next_delay(
+            &mut state.cadence.limiter,
+            profile,
+            || fg_core::steam_limit::current_real_cap(profile.factor()),
+            now,
+        )
+    };
+    if let Some(delay) = delay {
+        fg_core::limiter::wait(delay);
+    }
+}
 
 pub(crate) unsafe extern "system" fn queue_present(
     queue: vk::Queue,
@@ -77,33 +59,35 @@ pub(crate) unsafe extern "system" fn queue_present(
     };
     if guard::disabled() {
         let _serialised = queue_guard();
-        return present(queue, info);
+        // SAFETY: the next layer's vkQueuePresentKHR with the game's queue and present info, valid for this hook call.
+        return unsafe { present(queue, info) };
     }
     LAYER_SUBMITTED.store(false, Ordering::Relaxed);
-    crate::timing::record_interval(
-        &crate::timing::REAL_INTERVAL,
-        &crate::timing::LAST_REAL,
-        &crate::overlay::REAL_EMA_MICROS,
-    );
+    fg_core::timing::record_interval(&fg_core::timing::REAL_INTERVAL, &fg_core::overlay::REAL_FRAMES);
     let entered = Instant::now();
     let result = guard::guarded(
         || {
             if LAYER_SUBMITTED.load(Ordering::Relaxed) {
-                let mut plain = *info;
+                // SAFETY: the game's present info is valid for this hook call.
+                let mut plain = unsafe { *info };
                 plain.p_next = std::ptr::null();
                 plain.wait_semaphore_count = 0;
                 plain.p_wait_semaphores = std::ptr::null();
-                return present(queue, &plain);
+                // SAFETY: plain is a local copy that outlives the call; the queue is the game's.
+                return unsafe { present(queue, &raw const plain) };
             }
-            present(queue, info)
+            // SAFETY: the next layer's vkQueuePresentKHR with the game's queue and present info, valid for this hook call.
+            unsafe { present(queue, info) }
         },
-        || present_with_layer(present, queue, info),
+        || {
+            // SAFETY: present was resolved for this queue and the info is valid for this hook call.
+            unsafe { present_with_layer(present, queue, info) }
+        },
     );
     let hook_time = entered.elapsed();
-    crate::timing::HOOK_COST
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .push(hook_time.as_micros() as u64);
+    if fg_core::timing::enabled() {
+        fg_core::timing::account(|| fg_core::timing::HOOK_COST.push(hook_time.as_micros() as u64));
+    }
     if hook_time > Duration::from_millis(100) {
         let mut state = lock();
         let line = format!(
@@ -122,22 +106,36 @@ pub(crate) unsafe fn present_with_layer(
     info: *const vk::PresentInfoKHR<'_>,
 ) -> vk::Result {
     let entered = Instant::now();
-    let mut profile = profile();
-    let mut resolved = crate::auto_mode::Resolved::default();
+    let mut profile = crate::profile::profile(crate::lifetime::flush_presents);
+    fg_core::timing::set_enabled(profile.telemetry);
+    crate::logger::set_level(profile.logging);
+    crate::record_session::set_enabled(profile.recorder);
+    let mut resolved = fg_core::auto_mode::Resolved::default();
     if profile.mode == config::Mode::Present {
-        crate::steam_limit::start();
-        let extended =
-            (*info).swapchain_count > 0 && lock().extended_swapchains.contains(&(*(*info).p_swapchains).as_raw());
+        fg_core::steam_limit::start(|line| lock().append("layer.log", line));
+        // SAFETY: the game's present info is valid for this hook call.
+        let swapchain_count = unsafe { (*info).swapchain_count };
+        let extended = swapchain_count > 0 && {
+            // SAFETY: swapchain_count > 0, so p_swapchains points to at least one handle.
+            let swapchains = unsafe { (*info).p_swapchains };
+            // SAFETY: p_swapchains points to at least one handle.
+            let swapchain = unsafe { *swapchains };
+            lock().devices.extended_swapchains.contains(&swapchain.as_raw())
+        };
         if extended {
-            let most_generated = crate::generate_stage::created_factor(info).generated();
-            resolved = crate::auto_mode::resolve(&mut profile, entered, most_generated);
+            // SAFETY: the game's present info is valid for this hook call.
+            let most_generated = unsafe { crate::generate_stage::created_factor(info) }.generated();
+            resolved = fg_core::auto_mode::resolve(&mut profile, entered, most_generated);
             if let Some(line) = &resolved.log {
                 lock().append("layer.log", line);
             }
             profile.generated_frames = profile.generated_frames.min(most_generated);
-            if resolved.fill {
-                let slot_micros = 1_000_000 / profile.real_fps_limit.max(1);
+            if let Some(slot) = resolved.fill_slot {
+                let slot_micros = slot.as_micros() as u32;
                 profile.min_present_gap_micros = profile.min_present_gap_micros.min(slot_micros * 9 / 10);
+                if (profile.fill_cap > 0 || profile.fill_even) && most_generated < pacing::MAX_GENERATED {
+                    note_fill_capped(most_generated);
+                }
             }
         } else {
             profile.auto = false;
@@ -145,8 +143,10 @@ pub(crate) unsafe fn present_with_layer(
     }
     let limiter_started = Instant::now();
     limit_frame(&profile);
-    crate::timing::push(&crate::timing::LIMITER_WAIT, limiter_started);
-    crate::auto_mode::note_waited(limiter_started.elapsed());
+    fg_core::timing::push(&fg_core::timing::LIMITER_WAIT, limiter_started);
+    fg_core::trace::note_limiter(limiter_started.elapsed());
+    fg_core::auto_mode::note_waited(limiter_started.elapsed());
+    let released = Instant::now();
     let last = vk::Result::from_raw(LAST_PRESENT.load(Ordering::Relaxed));
     if matches!(
         last,
@@ -159,15 +159,38 @@ pub(crate) unsafe fn present_with_layer(
             presenter().flush(Duration::from_millis(100));
         }
         let _serialised = queue_guard();
-        let identify_roles = lock().roles.is_none();
-        finish_frame(queue, info, identify_roles);
-        return present(queue, info);
+        let identify_roles = lock().analysis.roles.is_none();
+        let recorded = if crate::record_session::RECORDER_ACTIVE.load(Ordering::Relaxed) {
+            // SAFETY: QUEUE_LOCK is held through _serialised; the info is valid for this hook call.
+            unsafe { copy_inputs(queue, info, false) }
+        } else {
+            None
+        };
+        // SAFETY: QUEUE_LOCK is held through _serialised; the info is valid for this hook call.
+        unsafe { finish_frame(queue, info, identify_roles) };
+        return match recorded {
+            Some(semaphore) => {
+                let waits = [semaphore];
+                // SAFETY: the game's present info is valid for this hook call.
+                let mut modified = unsafe { *info };
+                modified.wait_semaphore_count = 1;
+                modified.p_wait_semaphores = waits.as_ptr();
+                // SAFETY: modified and waits are locals that outlive the call; the queue is the game's.
+                unsafe { present(queue, &raw const modified) }
+            }
+            // SAFETY: the next layer's vkQueuePresentKHR with the game's queue and present info, valid for this hook call.
+            None => unsafe { present(queue, info) },
+        };
     }
     PASSTHROUGH.store(false, Ordering::Relaxed);
-    if profile.mode == config::Mode::Present && !crate::schedule::can_schedule(queue, info) {
+    // SAFETY: the game's present info is valid for this hook call.
+    let schedulable = unsafe { crate::schedule::can_schedule(queue, info) };
+    if profile.mode == config::Mode::Present && !schedulable {
         let _serialised = queue_guard();
-        finish_frame(queue, info, false);
-        return present(queue, info);
+        // SAFETY: QUEUE_LOCK is held through _serialised; the info is valid for this hook call.
+        unsafe { finish_frame(queue, info, false) };
+        // SAFETY: the next layer's vkQueuePresentKHR with the game's queue and present info, valid for this hook call.
+        return unsafe { present(queue, info) };
     }
     let backlog_started = Instant::now();
     let generated_now = profile.factor().generated();
@@ -182,24 +205,33 @@ pub(crate) unsafe fn present_with_layer(
             std::thread::sleep(Duration::from_micros(300));
         }
     }
-    crate::timing::push(&crate::timing::BACKLOG_WAIT, backlog_started);
+    fg_core::timing::push(&fg_core::timing::BACKLOG_WAIT, backlog_started);
     if !backlog_cleared && profile.mode == config::Mode::Present {
         bump(&stats().backlog_waits);
         presenter().flush(Duration::from_millis(50));
         let _serialised = queue_guard();
-        finish_frame(queue, info, false);
-        return present(queue, info);
+        // SAFETY: QUEUE_LOCK is held through _serialised; the info is valid for this hook call.
+        unsafe { finish_frame(queue, info, false) };
+        // SAFETY: the next layer's vkQueuePresentKHR with the game's queue and present info, valid for this hook call.
+        return unsafe { present(queue, info) };
     }
-    let mut guard = queue_guard();
+    let _guard = queue_guard();
+    let _hold = fg_core::timing::hold_timer(&fg_core::timing::QUEUE_HOLD_HOOK);
     let copy_started = Instant::now();
-    let copy_done = copy_inputs(queue, info, profile.overlay);
-    crate::timing::push(&crate::timing::COPY_COST, copy_started);
-    let factor = effective_factor(&profile, info);
+    // SAFETY: QUEUE_LOCK is held through _guard; the info is valid for this hook call.
+    let copy_done = unsafe { copy_inputs(queue, info, profile.overlay) };
+    fg_core::timing::push(&fg_core::timing::COPY_COST, copy_started);
+    // SAFETY: the game's present info is valid for this hook call.
+    let factor = unsafe { effective_factor(&profile, info) };
     let planning = profile.mode == config::Mode::Present && copy_done.is_some();
     let planned_at = Instant::now();
     let mut schedule = if planning {
-        let arrival = if resolved.fill { entered } else { Instant::now() };
-        crate::schedule::plan_frame(&profile, resolved.fill, factor, arrival)
+        let arrival = match resolved.fill_slot {
+            Some(_) if profile.fill_cap > 0 => released,
+            Some(_) => entered,
+            None => Instant::now(),
+        };
+        crate::schedule::plan_frame(&profile, resolved.fill_slot, factor, arrival)
     } else {
         pacing::Schedule::plain(Instant::now())
     };
@@ -211,21 +243,26 @@ pub(crate) unsafe fn present_with_layer(
     }
     let generate_started = Instant::now();
     let generated = match copy_done {
-        Some(copied) if profile.mode != config::Mode::Off => generate_frame(queue, info, copied, &schedule, &profile),
+        Some(copied) if profile.mode != config::Mode::Off => {
+            // SAFETY: QUEUE_LOCK is held through _guard; copied is the semaphore signalled by this frame's copy.
+            unsafe { generate_frame(queue, info, copied, &schedule, &profile) }
+        }
         _ => None,
     };
-    crate::timing::push(&crate::timing::GENERATE_COST, generate_started);
-    if planning && !resolved.fill {
+    fg_core::timing::push(&fg_core::timing::GENERATE_COST, generate_started);
+    fg_core::trace::note_generate(generate_started.elapsed());
+    if planning && resolved.fill_slot.is_none() {
         schedule.shift(Instant::now().saturating_duration_since(planned_at));
     }
     let copy_done = generated.or(copy_done);
 
-    finish_frame(queue, info, profile.mode == config::Mode::Present);
+    // SAFETY: QUEUE_LOCK is held through _guard; the info is valid for this hook call.
+    unsafe { finish_frame(queue, info, profile.mode == config::Mode::Present) };
     if profile.mode == config::Mode::Present {
         if let Some(wait) = copy_done {
-            if let Some(result) =
-                present_scheduled(queue, info, wait, generated.is_some(), schedule, &profile, &mut guard)
-            {
+            // SAFETY: QUEUE_LOCK is held through _guard; wait is the semaphore of this frame's copy or generation.
+            let scheduled = unsafe { present_scheduled(queue, info, wait, generated.is_some(), schedule, &profile) };
+            if let Some(result) = scheduled {
                 return result;
             }
         }
@@ -233,11 +270,14 @@ pub(crate) unsafe fn present_with_layer(
     match copy_done {
         Some(semaphore) => {
             let waits = [semaphore];
-            let mut modified = *info;
+            // SAFETY: the game's present info is valid for this hook call.
+            let mut modified = unsafe { *info };
             modified.wait_semaphore_count = 1;
             modified.p_wait_semaphores = waits.as_ptr();
-            present(queue, &modified)
+            // SAFETY: modified and waits are locals that outlive the call; the queue is the game's.
+            unsafe { present(queue, &raw const modified) }
         }
-        None => present(queue, info),
+        // SAFETY: the next layer's vkQueuePresentKHR with the game's queue and present info, valid for this hook call.
+        None => unsafe { present(queue, info) },
     }
 }

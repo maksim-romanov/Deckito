@@ -1,0 +1,30 @@
+[project]
+name = "deckito-python"
+version = "0.0.0"
+description = "Workspace root for the Python tooling: reference implementation, quality benchmarks, scripts"
+requires-python = ">=3.12"
+dependencies = ["fgref", "fgquality"]
+
+[tool.uv]
+default-groups = ["dev", "scripts"]
+
+[tool.uv.sources]
+fgref = { workspace = true }
+fgquality = { workspace = true }
+
+[tool.uv.workspace]
+members = ["reference", "quality"]
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "pytest-cov",
+    "ruff==0.17.7",
+    "ty==1.4.0",
+]
+scripts = ["numpy", "pillow"]
+
+[tool.pytest.ini_options]
+testpaths = ["reference/tests", "quality/tests", "decky-plugin/tests"]
+pythonpath = ["decky-plugin/py_modules"]
+addopts = "-W error --strict-markers"

@@ -4,14 +4,24 @@ use std::ffi::{c_char, c_void, CStr};
 use std::mem::transmute;
 
 use crate::dump;
-use crate::lifetime::*;
-use crate::present::*;
-use crate::probe::*;
-use crate::registry::*;
-use crate::state::*;
-use crate::swapchain::*;
-use crate::sync::*;
-use crate::tracking::*;
+use crate::lifetime::{destroy_device, destroy_instance, destroy_swapchain, device_wait_idle};
+use crate::present::queue_present;
+use crate::probe::{
+    cmd_dispatch, cmd_dispatch_indirect, cmd_draw, cmd_draw_indexed, cmd_draw_indexed_indirect,
+    cmd_draw_indexed_indirect_count, cmd_draw_indirect, cmd_draw_indirect_count,
+};
+use crate::registry::{device_fns_by_key, register_device};
+use crate::registry::{dispatch_key, DeviceFns};
+use crate::state::{lock, InstanceData};
+use crate::swapchain::{create_swapchain, get_swapchain_images};
+use crate::sync::{
+    acquire_next_image, acquire_next_image2, queue_bind_sparse, queue_submit, queue_submit2, queue_wait_idle,
+};
+use crate::tracking::{
+    cmd_begin_render_pass, cmd_begin_render_pass2, cmd_begin_rendering, cmd_pipeline_barrier, cmd_pipeline_barrier2,
+    create_framebuffer, create_image, create_image_view, create_render_pass, create_render_pass2, destroy_image,
+    get_device_queue, get_device_queue2,
+};
 
 pub(crate) const LOADER_INSTANCE_CREATE_INFO: i32 = 47;
 
@@ -57,10 +67,16 @@ pub(crate) struct LayerCreateInfo<Link> {
 
 pub(crate) unsafe fn find_link<Link>(mut node: *const Header, wanted: i32) -> *mut LayerCreateInfo<Link> {
     while !node.is_null() {
-        if (*node).s_type == wanted && (*(node as *const LayerCreateInfo<Link>)).function == 0 {
-            return node as *mut LayerCreateInfo<Link>;
+        // SAFETY: `node` is non-null and the caller passes a valid Vulkan `pNext` chain whose nodes all start with a `Header`.
+        let header = unsafe { &*node };
+        if header.s_type == wanted {
+            // SAFETY: a node whose `sType` is `wanted` is a `LayerCreateInfo`, which the loader lays out as `Header` plus fields.
+            let function = unsafe { (*node.cast::<LayerCreateInfo<Link>>()).function };
+            if function == 0 {
+                return node as *mut LayerCreateInfo<Link>;
+            }
         }
-        node = (*node).p_next;
+        node = header.p_next;
     }
     std::ptr::null_mut()
 }
@@ -71,15 +87,18 @@ pub(crate) unsafe fn fetch<T: Copy>(
     names: &[&CStr],
 ) -> Option<T> {
     for name in names {
-        if let Some(function) = get_device_proc_addr(device, name.as_ptr()) {
-            return Some(std::mem::transmute_copy(&function));
+        // SAFETY: `get_device_proc_addr` is the next layer's entry point (caller contract) and `name` is NUL-terminated.
+        if let Some(function) = unsafe { get_device_proc_addr(device, name.as_ptr()) } {
+            // SAFETY: the caller picks `T` as the function-pointer type of the named entry point, the same size as `function`.
+            return Some(unsafe { std::mem::transmute_copy(&function) });
         }
     }
     None
 }
 
 pub(crate) unsafe fn erase(address: usize) -> unsafe extern "system" fn() {
-    transmute(address)
+    // SAFETY: `address` is the address of an `extern "system"` function pointer of equal size (caller contract).
+    unsafe { transmute(address) }
 }
 
 #[repr(C)]
@@ -102,10 +121,11 @@ pub(crate) fn library_of(address: usize) -> String {
         symbol_name: std::ptr::null(),
         symbol_address: std::ptr::null_mut(),
     };
-    unsafe {
-        if dladdr(address as *const c_void, &mut info) != 0 && !info.file_name.is_null() {
-            return CStr::from_ptr(info.file_name).to_string_lossy().into_owned();
-        }
+    // SAFETY: `info` is a live local the call fills in; `dladdr` accepts any address.
+    let found = unsafe { dladdr(address as *const c_void, &raw mut info) } != 0;
+    if found && !info.file_name.is_null() {
+        // SAFETY: on success `dladdr` sets `file_name` to a NUL-terminated string owned by the loader, valid while the library is mapped.
+        return unsafe { CStr::from_ptr(info.file_name) }.to_string_lossy().into_owned();
     }
     "unknown".into()
 }
@@ -115,24 +135,39 @@ pub(crate) unsafe extern "system" fn create_instance(
     allocator: *const vk::AllocationCallbacks<'_>,
     instance: *mut vk::Instance,
 ) -> vk::Result {
-    crate::guard::install_panic_hook();
-    let link_info = find_link::<InstanceLink>((*info).p_next as *const Header, LOADER_INSTANCE_CREATE_INFO);
+    fg_core::guard::install_panic_hook();
+    // SAFETY: the loader passes a valid `info` (caller contract).
+    let chain = unsafe { (*info).p_next }.cast::<Header>();
+    // SAFETY: `chain` is the loader's `pNext` chain of valid structures.
+    let link_info = unsafe { find_link::<InstanceLink>(chain, LOADER_INSTANCE_CREATE_INFO) };
     if link_info.is_null() {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     }
-    let next_get_instance_proc_addr = (*(*link_info).link).get_instance_proc_addr;
-    (*link_info).link = (*(*link_info).link).next;
+    // SAFETY: `link_info` is non-null and the loader keeps its `link` chain node alive for this call.
+    let link = unsafe { (*link_info).link };
+    // SAFETY: `link` is the loader's layer-chain node, valid for the duration of this call.
+    let next_get_instance_proc_addr = unsafe { (*link).get_instance_proc_addr };
+    // SAFETY: as above; advancing the loader's chain to the next layer is the protocol for layers.
+    let next_link = unsafe { (*link).next };
+    // SAFETY: `link_info` is non-null and only this thread touches the loader's create info.
+    unsafe { (*link_info).link = next_link };
 
-    let Some(create) = next_get_instance_proc_addr(vk::Instance::null(), c"vkCreateInstance".as_ptr()) else {
+    // SAFETY: `next_get_instance_proc_addr` is the next layer's entry point and the name is NUL-terminated.
+    let create = unsafe { next_get_instance_proc_addr(vk::Instance::null(), c"vkCreateInstance".as_ptr()) };
+    let Some(create) = create else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let create: vk::PFN_vkCreateInstance = transmute(create);
-    let result = create(info, allocator, instance);
+    // SAFETY: the next layer returns the `vkCreateInstance` entry point for that name.
+    let create: vk::PFN_vkCreateInstance = unsafe { transmute(create) };
+    // SAFETY: `info`, `allocator` and `instance` are the caller's arguments, forwarded unchanged.
+    let result = unsafe { create(info, allocator, instance) };
     if result == vk::Result::SUCCESS {
-        lock().instances.insert(
-            dispatch_key((*instance).as_raw()),
+        // SAFETY: on success the driver wrote a valid handle through the non-null `instance`.
+        let created = unsafe { *instance };
+        lock().devices.instances.insert(
+            dispatch_key(created.as_raw()),
             InstanceData {
-                instance: *instance,
+                instance: created,
                 get_instance_proc_addr: next_get_instance_proc_addr,
             },
         );
@@ -146,113 +181,153 @@ pub(crate) unsafe extern "system" fn create_device(
     allocator: *const vk::AllocationCallbacks<'_>,
     device: *mut vk::Device,
 ) -> vk::Result {
-    let link_info = find_link::<DeviceLink>((*info).p_next as *const Header, LOADER_DEVICE_CREATE_INFO);
+    // SAFETY: the loader passes a valid `info` (caller contract).
+    let chain = unsafe { (*info).p_next }.cast::<Header>();
+    // SAFETY: `chain` is the loader's `pNext` chain of valid structures.
+    let link_info = unsafe { find_link::<DeviceLink>(chain, LOADER_DEVICE_CREATE_INFO) };
     if link_info.is_null() {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     }
-    let next_get_instance_proc_addr = (*(*link_info).link).get_instance_proc_addr;
+    // SAFETY: `link_info` is non-null and the loader keeps its `link` chain node alive for this call.
+    let link = unsafe { (*link_info).link };
+    // SAFETY: `link` is the loader's layer-chain node, valid for the duration of this call.
+    let next_get_instance_proc_addr = unsafe { (*link).get_instance_proc_addr };
     let next_library = library_of(next_get_instance_proc_addr as usize);
     lock().append("layer.log", &format!("next layer below (device): {next_library}\n"));
-    let gdpa = (*(*link_info).link).get_device_proc_addr;
-    (*link_info).link = (*(*link_info).link).next;
+    // SAFETY: as above, `link` is still the loader's valid chain node.
+    let gdpa = unsafe { (*link).get_device_proc_addr };
+    // SAFETY: as above; advancing the loader's chain to the next layer is the protocol for layers.
+    let next_link = unsafe { (*link).next };
+    // SAFETY: `link_info` is non-null and only this thread touches the loader's create info.
+    unsafe { (*link_info).link = next_link };
 
     let instance = lock()
+        .devices
         .instances
         .get(&dispatch_key(physical_device.as_raw()))
         .map(|data| data.instance);
     let Some(instance) = instance else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let Some(create) = next_get_instance_proc_addr(instance, c"vkCreateDevice".as_ptr()) else {
+    // SAFETY: `next_get_instance_proc_addr` is the next layer's entry point, `instance` was created through it and the name is NUL-terminated.
+    let create = unsafe { next_get_instance_proc_addr(instance, c"vkCreateDevice".as_ptr()) };
+    let Some(create) = create else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let create: vk::PFN_vkCreateDevice = transmute(create);
-    let result = create(physical_device, info, allocator, device);
+    // SAFETY: the next layer returns the `vkCreateDevice` entry point for that name.
+    let create: vk::PFN_vkCreateDevice = unsafe { transmute(create) };
+    // SAFETY: the arguments are the caller's, forwarded unchanged.
+    let result = unsafe { create(physical_device, info, allocator, device) };
     if result != vk::Result::SUCCESS {
         return result;
     }
 
-    let handle = *device;
+    // SAFETY: on success the driver wrote a valid handle through the non-null `device`.
+    let handle = unsafe { *device };
+    macro_rules! fetch_function {
+        ($($name:expr),+) => {
+            // SAFETY: `gdpa` is the next layer's `vkGetDeviceProcAddr`, `handle` the device just created, and the field type is the PFN of the named entry points.
+            unsafe { fetch(gdpa, handle, &[$($name),+]) }
+        };
+    }
     let fns = DeviceFns {
         get_device_proc_addr: Some(gdpa),
-        create_image: fetch(gdpa, handle, &[c"vkCreateImage"]),
-        destroy_image: fetch(gdpa, handle, &[c"vkDestroyImage"]),
-        create_image_view: fetch(gdpa, handle, &[c"vkCreateImageView"]),
-        create_framebuffer: fetch(gdpa, handle, &[c"vkCreateFramebuffer"]),
-        create_swapchain: fetch(gdpa, handle, &[c"vkCreateSwapchainKHR"]),
-        queue_present: fetch(gdpa, handle, &[c"vkQueuePresentKHR"]),
-        begin_render_pass: fetch(gdpa, handle, &[c"vkCmdBeginRenderPass"]),
-        begin_render_pass2: fetch(gdpa, handle, &[c"vkCmdBeginRenderPass2", c"vkCmdBeginRenderPass2KHR"]),
-        begin_rendering: fetch(gdpa, handle, &[c"vkCmdBeginRendering", c"vkCmdBeginRenderingKHR"]),
-        draw: fetch(gdpa, handle, &[c"vkCmdDraw"]),
-        draw_indexed: fetch(gdpa, handle, &[c"vkCmdDrawIndexed"]),
-        draw_indirect: fetch(gdpa, handle, &[c"vkCmdDrawIndirect"]),
-        draw_indexed_indirect: fetch(gdpa, handle, &[c"vkCmdDrawIndexedIndirect"]),
-        draw_indirect_count: fetch(
-            gdpa,
-            handle,
-            &[
-                c"vkCmdDrawIndirectCount",
-                c"vkCmdDrawIndirectCountKHR",
-                c"vkCmdDrawIndirectCountAMD",
-            ],
+        create_image: fetch_function!(c"vkCreateImage"),
+        destroy_image: fetch_function!(c"vkDestroyImage"),
+        create_image_view: fetch_function!(c"vkCreateImageView"),
+        create_framebuffer: fetch_function!(c"vkCreateFramebuffer"),
+        create_swapchain: fetch_function!(c"vkCreateSwapchainKHR"),
+        queue_present: fetch_function!(c"vkQueuePresentKHR"),
+        begin_render_pass: fetch_function!(c"vkCmdBeginRenderPass"),
+        begin_render_pass2: fetch_function!(c"vkCmdBeginRenderPass2", c"vkCmdBeginRenderPass2KHR"),
+        begin_rendering: fetch_function!(c"vkCmdBeginRendering", c"vkCmdBeginRenderingKHR"),
+        draw: fetch_function!(c"vkCmdDraw"),
+        draw_indexed: fetch_function!(c"vkCmdDrawIndexed"),
+        draw_indirect: fetch_function!(c"vkCmdDrawIndirect"),
+        draw_indexed_indirect: fetch_function!(c"vkCmdDrawIndexedIndirect"),
+        draw_indirect_count: fetch_function!(
+            c"vkCmdDrawIndirectCount",
+            c"vkCmdDrawIndirectCountKHR",
+            c"vkCmdDrawIndirectCountAMD"
         ),
-        draw_indexed_indirect_count: fetch(
-            gdpa,
-            handle,
-            &[
-                c"vkCmdDrawIndexedIndirectCount",
-                c"vkCmdDrawIndexedIndirectCountKHR",
-                c"vkCmdDrawIndexedIndirectCountAMD",
-            ],
+        draw_indexed_indirect_count: fetch_function!(
+            c"vkCmdDrawIndexedIndirectCount",
+            c"vkCmdDrawIndexedIndirectCountKHR",
+            c"vkCmdDrawIndexedIndirectCountAMD"
         ),
-        dispatch: fetch(gdpa, handle, &[c"vkCmdDispatch"]),
-        dispatch_indirect: fetch(gdpa, handle, &[c"vkCmdDispatchIndirect"]),
-        create_render_pass: fetch(gdpa, handle, &[c"vkCreateRenderPass"]),
-        create_render_pass2: fetch(gdpa, handle, &[c"vkCreateRenderPass2", c"vkCreateRenderPass2KHR"]),
-        pipeline_barrier: fetch(gdpa, handle, &[c"vkCmdPipelineBarrier"]),
-        pipeline_barrier2: fetch(gdpa, handle, &[c"vkCmdPipelineBarrier2", c"vkCmdPipelineBarrier2KHR"]),
-        get_device_queue: fetch(gdpa, handle, &[c"vkGetDeviceQueue"]),
-        get_device_queue2: fetch(gdpa, handle, &[c"vkGetDeviceQueue2"]),
-        get_swapchain_images: fetch(gdpa, handle, &[c"vkGetSwapchainImagesKHR"]),
-        queue_submit: fetch(gdpa, handle, &[c"vkQueueSubmit"]),
-        queue_submit2: fetch(gdpa, handle, &[c"vkQueueSubmit2", c"vkQueueSubmit2KHR"]),
-        queue_wait_idle: fetch(gdpa, handle, &[c"vkQueueWaitIdle"]),
-        queue_bind_sparse: fetch(gdpa, handle, &[c"vkQueueBindSparse"]),
-        acquire_next_image: fetch(gdpa, handle, &[c"vkAcquireNextImageKHR"]),
-        acquire_next_image2: fetch(gdpa, handle, &[c"vkAcquireNextImage2KHR"]),
-        destroy_swapchain: fetch(gdpa, handle, &[c"vkDestroySwapchainKHR"]),
-        device_wait_idle: fetch(gdpa, handle, &[c"vkDeviceWaitIdle"]),
-        destroy_device: fetch(gdpa, handle, &[c"vkDestroyDevice"]),
+        dispatch: fetch_function!(c"vkCmdDispatch"),
+        dispatch_indirect: fetch_function!(c"vkCmdDispatchIndirect"),
+        create_render_pass: fetch_function!(c"vkCreateRenderPass"),
+        create_render_pass2: fetch_function!(c"vkCreateRenderPass2", c"vkCreateRenderPass2KHR"),
+        pipeline_barrier: fetch_function!(c"vkCmdPipelineBarrier"),
+        pipeline_barrier2: fetch_function!(c"vkCmdPipelineBarrier2", c"vkCmdPipelineBarrier2KHR"),
+        get_device_queue: fetch_function!(c"vkGetDeviceQueue"),
+        get_device_queue2: fetch_function!(c"vkGetDeviceQueue2"),
+        get_swapchain_images: fetch_function!(c"vkGetSwapchainImagesKHR"),
+        queue_submit: fetch_function!(c"vkQueueSubmit"),
+        queue_submit2: fetch_function!(c"vkQueueSubmit2", c"vkQueueSubmit2KHR"),
+        queue_wait_idle: fetch_function!(c"vkQueueWaitIdle"),
+        queue_bind_sparse: fetch_function!(c"vkQueueBindSparse"),
+        acquire_next_image: fetch_function!(c"vkAcquireNextImageKHR"),
+        acquire_next_image2: fetch_function!(c"vkAcquireNextImage2KHR"),
+        destroy_swapchain: fetch_function!(c"vkDestroySwapchainKHR"),
+        device_wait_idle: fetch_function!(c"vkDeviceWaitIdle"),
+        destroy_device: fetch_function!(c"vkDestroyDevice"),
     };
 
-    let ash_device = ash::Device::load_with(
-        |name| gdpa(handle, name.as_ptr()).map_or(std::ptr::null(), |f| f as *const c_void),
-        handle,
-    );
+    let resolve = |name: &CStr| {
+        // SAFETY: `gdpa` is the next layer's entry point and `name` is NUL-terminated.
+        let function = unsafe { gdpa(handle, name.as_ptr()) };
+        function.map_or(std::ptr::null(), |function| function as *const c_void)
+    };
+    // SAFETY: `resolve` returns entry points of the device behind `handle`.
+    let ash_device = unsafe { ash::Device::load_with(resolve, handle) };
     let mut memory = vk::PhysicalDeviceMemoryProperties::default();
-    if let Some(function) = next_get_instance_proc_addr(instance, c"vkGetPhysicalDeviceMemoryProperties".as_ptr()) {
-        let function: vk::PFN_vkGetPhysicalDeviceMemoryProperties = transmute(function);
-        function(physical_device, &mut memory);
+    // SAFETY: `next_get_instance_proc_addr` is the next layer's entry point, `instance` was created through it and the name is NUL-terminated.
+    let memory_function =
+        unsafe { next_get_instance_proc_addr(instance, c"vkGetPhysicalDeviceMemoryProperties".as_ptr()) };
+    if let Some(function) = memory_function {
+        // SAFETY: the next layer returns the `vkGetPhysicalDeviceMemoryProperties` entry point for that name.
+        let function: vk::PFN_vkGetPhysicalDeviceMemoryProperties = unsafe { transmute(function) };
+        // SAFETY: `physical_device` belongs to `instance` and `memory` is a live local.
+        unsafe { function(physical_device, &raw mut memory) };
     }
     let mut properties = vk::PhysicalDeviceProperties::default();
-    if let Some(function) = next_get_instance_proc_addr(instance, c"vkGetPhysicalDeviceProperties".as_ptr()) {
-        let function: vk::PFN_vkGetPhysicalDeviceProperties = transmute(function);
-        function(physical_device, &mut properties);
+    // SAFETY: as above, the entry point comes from the next layer for a NUL-terminated name.
+    let properties_function =
+        unsafe { next_get_instance_proc_addr(instance, c"vkGetPhysicalDeviceProperties".as_ptr()) };
+    if let Some(function) = properties_function {
+        // SAFETY: the next layer returns the `vkGetPhysicalDeviceProperties` entry point for that name.
+        let function: vk::PFN_vkGetPhysicalDeviceProperties = unsafe { transmute(function) };
+        // SAFETY: `physical_device` belongs to `instance` and `properties` is a live local.
+        unsafe { function(physical_device, &raw mut properties) };
     }
     let tools = dump::Tools {
-        get_swapchain_images: fetch(gdpa, handle, &[c"vkGetSwapchainImagesKHR"]),
+        get_swapchain_images: fetch_function!(c"vkGetSwapchainImagesKHR"),
         memory,
         timestamp_period: properties.limits.timestamp_period,
         device: ash_device,
     };
     let key = dispatch_key(handle.as_raw());
     register_device(key, fns);
-    lock().tools.insert(key, std::sync::Arc::new(tools));
+    lock().devices.tools.insert(key, std::sync::Arc::new(tools));
     result
 }
 
-pub(crate) fn intercepted(name: &CStr) -> vk::PFN_vkVoidFunction {
+/// Calls that are hooked only to count draws and dispatches for the pass listings; without a
+/// capture request the game calls the driver directly.
+pub(crate) fn is_probe_only(name: &[u8]) -> bool {
+    name.starts_with(b"vkCmdDraw") || name.starts_with(b"vkCmdDispatch") || name.starts_with(b"vkCmdBeginRendering")
+}
+
+fn probing_requested() -> bool {
+    !lock().analysis.capture_frames.is_empty()
+}
+
+pub(crate) fn intercepted(name: &CStr, probing: bool) -> vk::PFN_vkVoidFunction {
+    if !probing && is_probe_only(name.to_bytes()) {
+        return None;
+    }
     let address: usize = match name.to_bytes() {
         b"vkCreateImage" => create_image as *const () as usize,
         b"vkDestroyImage" => destroy_image as *const () as usize,
@@ -294,6 +369,7 @@ pub(crate) fn intercepted(name: &CStr) -> vk::PFN_vkVoidFunction {
         b"vkAcquireNextImage2KHR" => acquire_next_image2 as *const () as usize,
         _ => return None,
     };
+    // SAFETY: every address above is the address of an `extern "system"` hook of this layer.
     Some(unsafe { erase(address) })
 }
 
@@ -301,41 +377,52 @@ pub(crate) unsafe extern "system" fn get_device_proc_addr(
     device: vk::Device,
     name: *const c_char,
 ) -> vk::PFN_vkVoidFunction {
-    let name = CStr::from_ptr(name);
+    // SAFETY: the loader passes a NUL-terminated function name.
+    let name = unsafe { CStr::from_ptr(name) };
     if name == c"vkGetDeviceProcAddr" {
-        return Some(erase(get_device_proc_addr as *const () as usize));
+        // SAFETY: `get_device_proc_addr` is an `extern "system"` function of this layer.
+        return Some(unsafe { erase(get_device_proc_addr as *const () as usize) });
     }
     let next = device_fns_by_key(dispatch_key(device.as_raw())).and_then(|fns| fns.get_device_proc_addr)?;
-    let original = next(device, name.as_ptr())?;
-    Some(intercepted(name).unwrap_or(original))
+    // SAFETY: `next` is the next layer's `vkGetDeviceProcAddr` for this device and `name` is NUL-terminated.
+    let original = unsafe { next(device, name.as_ptr()) }?;
+    Some(intercepted(name, probing_requested()).unwrap_or(original))
 }
 
 pub(crate) unsafe extern "system" fn get_instance_proc_addr(
     instance: vk::Instance,
     name: *const c_char,
 ) -> vk::PFN_vkVoidFunction {
-    let name = CStr::from_ptr(name);
+    // SAFETY: the loader passes a NUL-terminated function name.
+    let name = unsafe { CStr::from_ptr(name) };
     match name.to_bytes() {
-        b"vkCreateInstance" => return Some(erase(create_instance as *const () as usize)),
-        b"vkGetInstanceProcAddr" => return Some(erase(get_instance_proc_addr as *const () as usize)),
-        b"vkGetDeviceProcAddr" => return Some(erase(get_device_proc_addr as *const () as usize)),
-        b"vkCreateDevice" => return Some(erase(create_device as *const () as usize)),
+        // SAFETY: `create_instance` is an `extern "system"` function of this layer.
+        b"vkCreateInstance" => return Some(unsafe { erase(create_instance as *const () as usize) }),
+        // SAFETY: `get_instance_proc_addr` is an `extern "system"` function of this layer.
+        b"vkGetInstanceProcAddr" => return Some(unsafe { erase(get_instance_proc_addr as *const () as usize) }),
+        // SAFETY: `get_device_proc_addr` is an `extern "system"` function of this layer.
+        b"vkGetDeviceProcAddr" => return Some(unsafe { erase(get_device_proc_addr as *const () as usize) }),
+        // SAFETY: `create_device` is an `extern "system"` function of this layer.
+        b"vkCreateDevice" => return Some(unsafe { erase(create_device as *const () as usize) }),
         _ => {}
     }
     if instance == vk::Instance::null() {
         return None;
     }
     let next = lock()
+        .devices
         .instances
         .get(&dispatch_key(instance.as_raw()))
         .map(|data| data.get_instance_proc_addr)?;
-    let original = next(instance, name.as_ptr())?;
-    Some(intercepted(name).unwrap_or(original))
+    // SAFETY: `next` is the next layer's `vkGetInstanceProcAddr` recorded for this instance and `name` is NUL-terminated.
+    let original = unsafe { next(instance, name.as_ptr()) }?;
+    Some(intercepted(name, probing_requested()).unwrap_or(original))
 }
 
 #[no_mangle]
 pub unsafe extern "system" fn vkNegotiateLoaderLayerInterfaceVersion(interface: *mut NegotiateInterface) -> vk::Result {
-    let interface = &mut *interface;
+    // SAFETY: the loader passes a valid, exclusive `NegotiateInterface` (caller contract).
+    let interface = unsafe { &mut *interface };
     interface.version = interface.version.min(2);
     interface.get_instance_proc_addr = Some(get_instance_proc_addr);
     interface.get_device_proc_addr = Some(get_device_proc_addr);

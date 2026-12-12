@@ -5,7 +5,7 @@ const PER_SLOT_LAYERS = ["flow", "holes", "fallback", "from_previous", "from_cur
 
 const fileList = z.array(z.string().min(1));
 
-export const sceneManifestSchema = z
+const sceneManifestSchema = z
   .object({
     id: z.string().min(1),
     title: z.string().min(1),

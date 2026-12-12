@@ -51,6 +51,7 @@
 }
 
 [hidden] {
+  /* biome-ignore lint/complexity/noImportantStyles: the hidden attribute must win over any display rule */
   display: none !important;
 }
 
@@ -220,8 +221,10 @@ kbd {
 
 @media (prefers-reduced-motion: reduce) {
   * {
+    /* biome-ignore-start lint/complexity/noImportantStyles: reduced motion must override every animation rule */
     animation: none !important;
     scroll-behavior: auto !important;
     transition: none !important;
+    /* biome-ignore-end lint/complexity/noImportantStyles: reduced motion */
   }
 }

@@ -1,0 +1,204 @@
+{
+ "summary": {
+  "live": {
+   "excess": {
+    "mean": 0.09715425013007284,
+    "max": 0.09943255723204995,
+    "n": 6
+   },
+   "thin": {
+    "mean": 0.09715425013007284,
+    "max": 0.09943255723204995,
+    "n": 6
+   },
+   "region": {
+    "mean": 0.24025,
+    "max": 0.24025,
+    "n": 6
+   },
+   "thin_by_kind": {
+    "surface": 0.09715425013007284,
+    "crack": 0.0,
+    "disocclusion": 0.0,
+    "nothing": 0.0
+   }
+  },
+  "gap3": {
+   "excess": {
+    "mean": 0.0961746390478668,
+    "max": 0.09778225806451613,
+    "n": 4
+   },
+   "thin": {
+    "mean": 0.0961746390478668,
+    "max": 0.09778225806451613,
+    "n": 4
+   },
+   "spurious": {
+    "mean": 0.0961746390478668,
+    "max": 0.09778225806451613,
+    "n": 4
+   },
+   "region": {
+    "mean": 0.24025,
+    "max": 0.24025,
+    "n": 4
+   },
+   "thin_by_kind": {
+    "surface": 0.0961746390478668,
+    "crack": 0.0,
+    "disocclusion": 0.0,
+    "nothing": 0.0
+   },
+   "spurious_by_kind": {
+    "surface": 0.0961746390478668,
+    "crack": 0.0,
+    "disocclusion": 0.0,
+    "nothing": 0.0
+   }
+  },
+  "frames": 9
+ },
+ "live": [
+  {
+   "excess": 0.09403046956295526,
+   "thin": 0.09403046956295526,
+   "region": 0.24025,
+   "thin_by_kind": {
+    "surface": 0.09403046956295526,
+    "crack": 0.0,
+    "disocclusion": 0.0,
+    "nothing": 0.0
+   }
+  },
+  {
+   "excess": 0.09637178069719042,
+   "thin": 0.09637178069719042,
+   "region": 0.24025,
+   "thin_by_kind": {
+    "surface": 0.09637178069719042,
+    "crack": 0.0,
+    "disocclusion": 0.0,
+    "nothing": 0.0
+   }
+  },
+  {
+   "excess": 0.09651404786680541,
+   "thin": 0.09651404786680541,
+   "region": 0.24025,
+   "thin_by_kind": {
+    "surface": 0.09651404786680541,
+    "crack": 0.0,
+    "disocclusion": 0.0,
+    "nothing": 0.0
+   }
+  },
+  {
+   "excess": 0.09778225806451613,
+   "thin": 0.09778225806451613,
+   "region": 0.24025,
+   "thin_by_kind": {
+    "surface": 0.09778225806451613,
+    "crack": 0.0,
+    "disocclusion": 0.0,
+    "nothing": 0.0
+   }
+  },
+  {
+   "excess": 0.09943255723204995,
+   "thin": 0.09943255723204995,
+   "region": 0.24025,
+   "thin_by_kind": {
+    "surface": 0.09943255723204995,
+    "crack": 0.0,
+    "disocclusion": 0.0,
+    "nothing": 0.0
+   }
+  },
+  {
+   "excess": 0.09879438735691988,
+   "thin": 0.09879438735691988,
+   "region": 0.24025,
+   "thin_by_kind": {
+    "surface": 0.09879438735691988,
+    "crack": 0.0,
+    "disocclusion": 0.0,
+    "nothing": 0.0
+   }
+  }
+ ],
+ "gap3": [
+  {
+   "excess": 0.09403046956295526,
+   "thin": 0.09403046956295526,
+   "region": 0.24025,
+   "thin_by_kind": {
+    "surface": 0.09403046956295526,
+    "crack": 0.0,
+    "disocclusion": 0.0,
+    "nothing": 0.0
+   },
+   "spurious": 0.09403046956295526,
+   "spurious_by_kind": {
+    "surface": 0.09403046956295526,
+    "crack": 0.0,
+    "disocclusion": 0.0,
+    "nothing": 0.0
+   }
+  },
+  {
+   "excess": 0.09637178069719042,
+   "thin": 0.09637178069719042,
+   "region": 0.24025,
+   "thin_by_kind": {
+    "surface": 0.09637178069719042,
+    "crack": 0.0,
+    "disocclusion": 0.0,
+    "nothing": 0.0
+   },
+   "spurious": 0.09637178069719042,
+   "spurious_by_kind": {
+    "surface": 0.09637178069719042,
+    "crack": 0.0,
+    "disocclusion": 0.0,
+    "nothing": 0.0
+   }
+  },
+  {
+   "excess": 0.09651404786680541,
+   "thin": 0.09651404786680541,
+   "region": 0.24025,
+   "thin_by_kind": {
+    "surface": 0.09651404786680541,
+    "crack": 0.0,
+    "disocclusion": 0.0,
+    "nothing": 0.0
+   },
+   "spurious": 0.09651404786680541,
+   "spurious_by_kind": {
+    "surface": 0.09651404786680541,
+    "crack": 0.0,
+    "disocclusion": 0.0,
+    "nothing": 0.0
+   }
+  },
+  {
+   "excess": 0.09778225806451613,
+   "thin": 0.09778225806451613,
+   "region": 0.24025,
+   "thin_by_kind": {
+    "surface": 0.09778225806451613,
+    "crack": 0.0,
+    "disocclusion": 0.0,
+    "nothing": 0.0
+   },
+   "spurious": 0.09778225806451613,
+   "spurious_by_kind": {
+    "surface": 0.09778225806451613,
+    "crack": 0.0,
+    "disocclusion": 0.0,
+    "nothing": 0.0
+   }
+  }
+ ]
+}

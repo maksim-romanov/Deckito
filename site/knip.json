@@ -1,0 +1,6 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": ["src/pages/**/*.astro", "src/scripts/*.ts", "src/scenes/**/*", "scripts/*.mjs", "astro.config.mjs"],
+  "project": ["src/**", "scripts/**"],
+  "ignoreDependencies": ["@fontsource-variable/inter", "@fontsource-variable/jetbrains-mono"]
+}

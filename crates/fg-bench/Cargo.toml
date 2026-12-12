@@ -8,3 +8,6 @@ version.workspace = true
 [dependencies]
 ash = { version = "0.38", default-features = false, features = ["std", "loaded"] }
 fg-gpu = { path = "../fg-gpu" }
+
+[lints]
+workspace = true

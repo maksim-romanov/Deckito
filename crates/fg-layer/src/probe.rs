@@ -1,27 +1,30 @@
-use crate::guard;
-use crate::registry::*;
+use crate::registry::{device_fns, CAPTURING};
 use ash::vk;
 use ash::vk::Handle;
+use fg_core::guard;
 use std::collections::HashSet;
 use std::sync::atomic::Ordering;
 
-use crate::state::*;
+use crate::registry::{dispatch_key, DeviceFns};
+use crate::state::{lock, State};
 use crate::{dump, roles};
 
 pub(crate) unsafe fn dump_frame(queue: vk::Queue, info: *const vk::PresentInfoKHR<'_>) {
+    // SAFETY: `info` is the VkPresentInfoKHR of the hooked vkQueuePresentKHR, valid for the whole call.
+    let present = unsafe { &*info };
     let key = dispatch_key(queue.as_raw());
     let (tools, family, mut targets, swapchain, directory, frame) = {
         let mut state = lock();
-        let Some(tools) = state.tools.get(&key).cloned() else {
+        let Some(tools) = state.devices.tools.get(&key).cloned() else {
             return;
         };
-        let Some(family) = state.queue_families.get(&queue.as_raw()).copied() else {
+        let Some(family) = state.tracking.queue_families.get(&queue.as_raw()).copied() else {
             return;
         };
         let mut seen = HashSet::new();
         let mut targets = Vec::new();
-        let copied_slot = state.store.as_ref().and_then(|store| store.last_written);
-        if let (Some(store), Some(slot)) = (state.store.as_ref(), copied_slot) {
+        let copied_slot = state.copying.store.as_ref().and_then(|store| store.last_written);
+        if let (Some(store), Some(slot)) = (state.copying.store.as_ref(), copied_slot) {
             let names = ["copy_velocity", "copy_depth", "copy_hudless"];
             for (input, image) in store.images_of_slot(slot).into_iter().enumerate() {
                 targets.push(dump::Target {
@@ -34,7 +37,7 @@ pub(crate) unsafe fn dump_frame(queue: vk::Queue, info: *const vk::PresentInfoKH
                 });
             }
         }
-        if let (Some(generator), Some(store)) = (state.generator.as_ref(), state.store.as_ref()) {
+        if let (Some(generator), Some(store)) = (state.generation.generator.as_ref(), state.copying.store.as_ref()) {
             targets.push(dump::Target {
                 name: "generated".into(),
                 image: generator.output_image(),
@@ -44,12 +47,12 @@ pub(crate) unsafe fn dump_frame(queue: vk::Queue, info: *const vk::PresentInfoKH
                 layout: vk::ImageLayout::GENERAL,
             });
         }
-        for pass in state.passes.iter().filter(|_| copied_slot.is_none()) {
+        for pass in state.analysis.passes.iter().filter(|_| copied_slot.is_none()) {
             for attachment in &pass.attachments {
-                let Some(view) = state.views.get(&attachment.view) else {
+                let Some(view) = state.tracking.views.get(&attachment.view) else {
                     continue;
                 };
-                let Some(image) = state.images.get(&view.image) else {
+                let Some(image) = state.tracking.images.get(&view.image) else {
                     continue;
                 };
                 if image.extent.width < 640
@@ -73,12 +76,18 @@ pub(crate) unsafe fn dump_frame(queue: vk::Queue, info: *const vk::PresentInfoKH
                     format: image.format,
                     width: image.extent.width,
                     height: image.extent.height,
-                    layout: state.layouts.get(&view.image).copied().unwrap_or(default_layout),
+                    layout: state
+                        .tracking
+                        .layouts
+                        .get(&view.image)
+                        .copied()
+                        .unwrap_or(default_layout),
                 });
             }
         }
-        let swapchain = if (*info).swapchain_count > 0 {
-            Some(*(*info).p_swapchains)
+        let swapchain = if present.swapchain_count > 0 {
+            // SAFETY: `swapchain_count > 0` (checked above), so `p_swapchains` points to at least one handle.
+            Some(unsafe { *present.p_swapchains })
         } else {
             None
         };
@@ -87,13 +96,16 @@ pub(crate) unsafe fn dump_frame(queue: vk::Queue, info: *const vk::PresentInfoKH
         (tools, family, targets, swapchain, directory, frame)
     };
     if let Some(swapchain) = swapchain {
-        let description = lock().swapchains.get(&swapchain.as_raw()).copied();
-        let index = *(*info).p_image_indices as usize;
+        let description = lock().devices.swapchains.get(&swapchain.as_raw()).copied();
+        // SAFETY: `p_image_indices` points to `swapchain_count` indices and `swapchain` exists, so count > 0.
+        let index = unsafe { *present.p_image_indices } as usize;
         let images = tools.get_swapchain_images.map(|get_images| {
             let mut count = 0u32;
-            let _ = get_images(tools.device.handle(), swapchain, &mut count, std::ptr::null_mut());
+            // SAFETY: `get_images` was loaded from this device's dispatch table; `count` is a live local and a null image array only queries the count.
+            let _ = unsafe { get_images(tools.device.handle(), swapchain, &raw mut count, std::ptr::null_mut()) };
             let mut images = vec![vk::Image::null(); count as usize];
-            let _ = get_images(tools.device.handle(), swapchain, &mut count, images.as_mut_ptr());
+            // SAFETY: `images` holds `count` elements as returned by the query above, and `swapchain` belongs to this device.
+            let _ = unsafe { get_images(tools.device.handle(), swapchain, &raw mut count, images.as_mut_ptr()) };
             images
         });
         if let (Some((format, extent)), Some(images)) = (description, images) {
@@ -110,7 +122,9 @@ pub(crate) unsafe fn dump_frame(queue: vk::Queue, info: *const vk::PresentInfoKH
         }
     }
     let Some(directory) = directory else { return };
-    let line = match dump::capture(&tools, queue, family, &targets, &directory, frame) {
+    // SAFETY: `tools` is this queue's device tools cloned from state, `targets` hold images of that device, and `queue` is the one being presented on.
+    let capture = unsafe { dump::capture(&tools, queue, family, &targets, &directory, frame) };
+    let line = match capture {
         Ok(index) => index,
         Err(error) => format!("dump failed at frame {frame}: {error}\n"),
     };
@@ -123,14 +137,15 @@ pub(crate) fn analysis_input(
     swapchain_format: vk::Format,
 ) -> Vec<Vec<roles::Attachment>> {
     state
+        .analysis
         .passes
         .iter()
         .map(|pass| {
             pass.attachments
                 .iter()
                 .filter_map(|attachment| {
-                    let view = state.views.get(&attachment.view)?;
-                    if state.swapchain_images.contains(&view.image) {
+                    let view = state.tracking.views.get(&attachment.view)?;
+                    if state.tracking.swapchain_images.contains(&view.image) {
                         return Some(roles::Attachment {
                             image: view.image,
                             format: swapchain_format,
@@ -139,7 +154,7 @@ pub(crate) fn analysis_input(
                             swapchain: true,
                         });
                     }
-                    let image = state.images.get(&view.image)?;
+                    let image = state.tracking.images.get(&view.image)?;
                     Some(roles::Attachment {
                         image: view.image,
                         format: image.format,
@@ -157,9 +172,9 @@ pub(crate) fn count_draw(command_buffer: vk::CommandBuffer) -> DeviceFns {
     if CAPTURING.load(Ordering::Relaxed) {
         guard::observe(|| {
             let mut state = lock();
-            if state.capture {
-                if let Some(index) = state.open_pass.get(&command_buffer.as_raw()).copied() {
-                    state.passes[index].draws += 1;
+            if state.analysis.capture {
+                if let Some(index) = state.analysis.open_pass.get(&command_buffer.as_raw()).copied() {
+                    state.analysis.passes[index].draws += 1;
                 }
             }
         });
@@ -171,10 +186,10 @@ pub(crate) fn count_dispatch(command_buffer: vk::CommandBuffer) -> DeviceFns {
     if CAPTURING.load(Ordering::Relaxed) {
         guard::observe(|| {
             let mut state = lock();
-            if state.capture {
-                match state.open_pass.get(&command_buffer.as_raw()).copied() {
-                    Some(index) => state.passes[index].dispatches += 1,
-                    None => state.loose_dispatches += 1,
+            if state.analysis.capture {
+                match state.analysis.open_pass.get(&command_buffer.as_raw()).copied() {
+                    Some(index) => state.analysis.passes[index].dispatches += 1,
+                    None => state.analysis.loose_dispatches += 1,
                 }
             }
         });
@@ -192,7 +207,8 @@ pub(crate) unsafe extern "system" fn cmd_draw(
     first_instance: u32,
 ) {
     if let Some(next) = count_draw(cb).draw {
-        next(cb, vertices, instances, first_vertex, first_instance)
+        // SAFETY: `next` is the driver's draw entry saved at device creation; the arguments are forwarded unchanged from the caller.
+        unsafe { next(cb, vertices, instances, first_vertex, first_instance) };
     }
 }
 
@@ -205,7 +221,8 @@ pub(crate) unsafe extern "system" fn cmd_draw_indexed(
     first_instance: u32,
 ) {
     if let Some(next) = count_draw(cb).draw_indexed {
-        next(cb, indices, instances, first_index, vertex_offset, first_instance)
+        // SAFETY: `next` is the driver's draw_indexed entry saved at device creation; the arguments are forwarded unchanged from the caller.
+        unsafe { next(cb, indices, instances, first_index, vertex_offset, first_instance) };
     }
 }
 
@@ -217,7 +234,8 @@ pub(crate) unsafe extern "system" fn cmd_draw_indirect(
     stride: u32,
 ) {
     if let Some(next) = count_draw(cb).draw_indirect {
-        next(cb, buffer, offset, count, stride)
+        // SAFETY: `next` is the driver's draw_indirect entry saved at device creation; the arguments are forwarded unchanged from the caller.
+        unsafe { next(cb, buffer, offset, count, stride) };
     }
 }
 
@@ -229,7 +247,8 @@ pub(crate) unsafe extern "system" fn cmd_draw_indexed_indirect(
     stride: u32,
 ) {
     if let Some(next) = count_draw(cb).draw_indexed_indirect {
-        next(cb, buffer, offset, count, stride)
+        // SAFETY: `next` is the driver's draw_indexed_indirect entry saved at device creation; the arguments are forwarded unchanged from the caller.
+        unsafe { next(cb, buffer, offset, count, stride) };
     }
 }
 
@@ -243,7 +262,8 @@ pub(crate) unsafe extern "system" fn cmd_draw_indirect_count(
     stride: u32,
 ) {
     if let Some(next) = count_draw(cb).draw_indirect_count {
-        next(cb, buffer, offset, count_buffer, count_offset, max, stride)
+        // SAFETY: `next` is the driver's draw_indirect_count entry saved at device creation; the arguments are forwarded unchanged from the caller.
+        unsafe { next(cb, buffer, offset, count_buffer, count_offset, max, stride) };
     }
 }
 
@@ -257,18 +277,21 @@ pub(crate) unsafe extern "system" fn cmd_draw_indexed_indirect_count(
     stride: u32,
 ) {
     if let Some(next) = count_draw(cb).draw_indexed_indirect_count {
-        next(cb, buffer, offset, count_buffer, count_offset, max, stride)
+        // SAFETY: `next` is the driver's draw_indexed_indirect_count entry saved at device creation; the arguments are forwarded unchanged from the caller.
+        unsafe { next(cb, buffer, offset, count_buffer, count_offset, max, stride) };
     }
 }
 
 pub(crate) unsafe extern "system" fn cmd_dispatch(cb: Cb, x: u32, y: u32, z: u32) {
     if let Some(next) = count_dispatch(cb).dispatch {
-        next(cb, x, y, z)
+        // SAFETY: `next` is the driver's dispatch entry saved at device creation; the arguments are forwarded unchanged from the caller.
+        unsafe { next(cb, x, y, z) };
     }
 }
 
 pub(crate) unsafe extern "system" fn cmd_dispatch_indirect(cb: Cb, buffer: vk::Buffer, offset: u64) {
     if let Some(next) = count_dispatch(cb).dispatch_indirect {
-        next(cb, buffer, offset)
+        // SAFETY: `next` is the driver's dispatch_indirect entry saved at device creation; the arguments are forwarded unchanged from the caller.
+        unsafe { next(cb, buffer, offset) };
     }
 }

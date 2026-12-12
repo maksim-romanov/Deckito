@@ -1,7 +1,12 @@
 # Documentation
 
+Deckito LFG: Low-end Frame Generation.
+
 | Doc | Content |
 |---|---|
+| [PRINCIPLES.md](PRINCIPLES.md) | priorities, product and verification rules, technology, target hardware |
+| [CODE_STYLE.md](CODE_STYLE.md) | enforced rules, readability, hot and cold zones |
+| [GLOSSARY.md](GLOSSARY.md) | project terms |
 | [INSTALL.md](INSTALL.md) | install, uninstall, logs |
 | [SETTINGS.md](SETTINGS.md) | per-game profile keys |
 | [DEVELOPMENT.md](DEVELOPMENT.md) | build, test, lint, landing page, release |

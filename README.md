@@ -1,8 +1,8 @@
 <div align="center">
 
-# Deckito
+# Deckito LFG
 
-Frame generation for the Steam Deck.<br>
+Low-end Frame Generation for the Steam Deck.<br>
 Holds a target fps up to your screen's refresh rate (60 or 90 Hz), at native resolution.
 
 [![CI](https://img.shields.io/github/actions/workflow/status/maksim-romanov/Deckito/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/maksim-romanov/Deckito/actions/workflows/ci.yml)
@@ -21,7 +21,7 @@ Holds a target fps up to your screen's refresh rate (60 or 90 Hz), at native res
 
 ## Overview
 
-Deckito is a Vulkan layer that inserts generated frames between the real ones. Most frame generators see only the finished picture, so they guess motion and smear the outlines of moving objects. Deckito reads the depth and motion vectors the game already renders and builds each new frame from them. Edges stay sharp and the picture stays at native 1280x800, with no upscaler.
+Deckito LFG (Low-end Frame Generation) is a Vulkan layer that inserts generated frames between the real ones. Most frame generators see only the finished picture, so they guess motion and smear the outlines of moving objects. Deckito reads the depth and motion vectors the game already renders and builds each new frame from them. Edges stay sharp and the picture stays at native 1280x800, with no upscaler.
 
 - **Auto or fixed.** Set a target fps, capped at the display's refresh rate (60 or 90 Hz). Auto mode steps between no generation, ×2 and ×3 to hold it; the experimental `exact_fill` adds exactly the missing frames. Or fix ×2 (30 to 60 fps) or ×3 (30 to 90 fps on a 90 Hz screen).
 - **Per-game settings.** Each game has a profile with its pacing, overlay and HUD regions.
@@ -30,6 +30,7 @@ Deckito is a Vulkan layer that inserts generated frames between the real ones. M
 
 ## Why Deckito
 
+- **Built for low-end hardware.** Most frame generators assume a desktop GPU. Deckito is designed around a 15 W handheld with 16 GB of memory shared by the CPU and GPU. The layer never waits on the game's render thread, every millisecond and megabyte it adds is treated as a cost that must be measured and justified, and it shows the real frame instead of a bad generated one. Logging, telemetry and recording are off by default. Rules: [docs/PRINCIPLES.md](docs/PRINCIPLES.md).
 - **Better edges where other tools fall short.** RDR2 and other FSR 2 games have no frame generation of their own. In my tests on RDR2, the existing options (MAKO, OptiScaler) worked worse: outlines smeared, or the frame rate did not improve. There is no measured comparison yet, only my own play-testing.
 - **See how it works.** The [live demo](https://maksim-romanov.github.io/Deckito/) and the animation above show every step of the algorithm: depth, edges, motion, both warps, holes and fallbacks. Pull the layers apart and study them or experiment.
 - **Tuned in real play.** I built Deckito to play RDR2 on the Steam Deck and refined the algorithm throughout my playthrough of the game.

@@ -1,0 +1,6 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": ["src/index.tsx", "vitest.config.ts", "rollup.config.js"],
+  "project": ["src/**"],
+  "ignoreDependencies": ["@rollup/rollup-linux-x64-musl", "@types/react-dom", "@types/webpack", "react", "tslib"]
+}

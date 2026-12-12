@@ -1,3 +1,3 @@
-import { bindScreenNavigation } from "../core/screen-nav";
+import { bindScreenNavigation } from "../core/player/screen-nav";
 
 bindScreenNavigation();

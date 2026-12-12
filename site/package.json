@@ -11,13 +11,19 @@
     "test": "vitest run",
     "lint": "biome check .",
     "budget": "node scripts/check-budget.mjs",
-    "verify": "node scripts/verify-dist.mjs"
+    "verify": "node scripts/verify-dist.mjs",
+    "spell": "cspell --config ../cspell.json --no-progress \"src/**\" \"scripts/**\"",
+    "knip": "knip --no-config-hints",
+    "coverage": "vitest run --coverage",
+    "verify:all": "pnpm lint && pnpm check && pnpm spell && pnpm knip && pnpm test && pnpm build && pnpm verify && pnpm budget"
   },
   "license": "MIT",
   "devDependencies": {
     "@astrojs/check": "^0.9.12",
     "@biomejs/biome": "^2.6.10",
     "astro": "^7.5.0",
+    "cspell": "^10.7.0",
+    "knip": "^6.55.0",
     "typescript": "^6.0.3",
     "vitest": "^5.1.2"
   },

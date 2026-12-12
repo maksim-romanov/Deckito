@@ -1,4 +1,4 @@
-use crate::registry::*;
+use crate::registry::device_fns;
 use ash::vk;
 use ash::vk::Handle;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
@@ -12,6 +12,14 @@ pub(crate) static QUEUE_LOCK: Mutex<()> = Mutex::new(());
 pub(crate) static PRESENT_ACTIVE: AtomicBool = AtomicBool::new(false);
 
 pub(crate) static LAST_PRESENT: AtomicI32 = AtomicI32::new(0);
+
+/// Set once the layer has submitted work that consumed the game's present wait semaphores or has
+/// queued a present; from then on the game's original present can no longer be issued safely.
+pub(crate) static LAYER_SUBMITTED: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn mark_submitted() {
+    LAYER_SUBMITTED.store(true, Ordering::Relaxed);
+}
 
 /// Switches the queue lock on or off. Switching off first runs `flush`, so no queued present is
 /// still using the queue without the lock once the game's threads stop taking it.
@@ -29,7 +37,25 @@ fn set_flag_flushing(flag: &AtomicBool, active: bool, flush: impl FnOnce()) {
 pub(crate) fn queue_guard() -> Option<MutexGuard<'static, ()>> {
     PRESENT_ACTIVE
         .load(Ordering::Relaxed)
-        .then(|| QUEUE_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner()))
+        .then(|| QUEUE_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
+}
+
+pub(crate) enum TryGuard {
+    Held(MutexGuard<'static, ()>),
+    Contended,
+    Off,
+}
+
+/// Takes the queue lock without waiting; `Off` while presentation is not on.
+pub(crate) fn try_queue_guard() -> TryGuard {
+    if !PRESENT_ACTIVE.load(Ordering::Relaxed) {
+        return TryGuard::Off;
+    }
+    match QUEUE_LOCK.try_lock() {
+        Ok(guard) => TryGuard::Held(guard),
+        Err(std::sync::TryLockError::Poisoned(poisoned)) => TryGuard::Held(poisoned.into_inner()),
+        Err(std::sync::TryLockError::WouldBlock) => TryGuard::Contended,
+    }
 }
 
 pub(crate) unsafe extern "system" fn queue_submit(
@@ -41,8 +67,10 @@ pub(crate) unsafe extern "system" fn queue_submit(
     let Some(function) = device_fns(queue.as_raw()).queue_submit else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let _guard = queue_guard();
-    function(queue, count, submits, fence)
+    let _guard = fg_core::timing::sampled(&fg_core::timing::QUEUE_LOCK_WAIT, queue_guard);
+    // SAFETY: `function` is the driver's `queue_submit` registered for this queue's device; the queue is
+    // externally synchronised by the guard above, and `submits` is the caller's valid array of `count` entries.
+    unsafe { function(queue, count, submits, fence) }
 }
 
 pub(crate) unsafe extern "system" fn queue_submit2(
@@ -54,8 +82,10 @@ pub(crate) unsafe extern "system" fn queue_submit2(
     let Some(function) = device_fns(queue.as_raw()).queue_submit2 else {
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
-    let _guard = queue_guard();
-    function(queue, count, submits, fence)
+    let _guard = fg_core::timing::sampled(&fg_core::timing::QUEUE_LOCK_WAIT, queue_guard);
+    // SAFETY: `function` is the driver's `queue_submit2` registered for this queue's device; the queue is
+    // externally synchronised by the guard above, and `submits` is the caller's valid array of `count` entries.
+    unsafe { function(queue, count, submits, fence) }
 }
 
 pub(crate) unsafe extern "system" fn queue_bind_sparse(
@@ -68,7 +98,9 @@ pub(crate) unsafe extern "system" fn queue_bind_sparse(
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
     let _guard = queue_guard();
-    function(queue, count, binds, fence)
+    // SAFETY: `function` is the driver's `queue_bind_sparse` for this queue's device; the queue is
+    // externally synchronised by the guard above, and `binds` is the caller's valid array of `count` entries.
+    unsafe { function(queue, count, binds, fence) }
 }
 
 pub(crate) unsafe extern "system" fn queue_wait_idle(queue: vk::Queue) -> vk::Result {
@@ -76,7 +108,9 @@ pub(crate) unsafe extern "system" fn queue_wait_idle(queue: vk::Queue) -> vk::Re
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
     let _guard = queue_guard();
-    function(queue)
+    // SAFETY: `function` is the driver's `queue_wait_idle` for this queue's device; the queue is
+    // externally synchronised by the guard above.
+    unsafe { function(queue) }
 }
 
 /// While presentation is on, a blocking acquire must not hold the queue lock, or the presenter
@@ -110,11 +144,14 @@ pub(crate) unsafe extern "system" fn acquire_next_image(
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
     if !PRESENT_ACTIVE.load(Ordering::Relaxed) {
-        return function(device, swapchain, timeout, semaphore, fence, index);
+        // SAFETY: `function` is the driver's `acquire_next_image` for this device; the handles and
+        // `index` are the caller's, passed through unchanged.
+        return unsafe { function(device, swapchain, timeout, semaphore, fence, index) };
     }
     poll_acquire(timeout, || {
         let _guard = queue_guard();
-        function(device, swapchain, 0, semaphore, fence, index)
+        // SAFETY: as above; the swapchain is externally synchronised by the guard held here.
+        unsafe { function(device, swapchain, 0, semaphore, fence, index) }
     })
 }
 
@@ -127,14 +164,20 @@ pub(crate) unsafe extern "system" fn acquire_next_image2(
         return vk::Result::ERROR_INITIALIZATION_FAILED;
     };
     if !PRESENT_ACTIVE.load(Ordering::Relaxed) {
-        return function(device, info, index);
+        // SAFETY: `function` is the driver's `acquire_next_image2` for this device; `info` and
+        // `index` are the caller's, passed through unchanged.
+        return unsafe { function(device, info, index) };
     }
-    let timeout = (*info).timeout;
-    let mut polled = *info;
+    // SAFETY: the caller passes a valid `info` pointer, as the Vulkan spec requires.
+    let timeout = unsafe { (*info).timeout };
+    // SAFETY: same valid `info`; the struct is `Copy` and its `p_next` chain is only read by the driver.
+    let mut polled = unsafe { *info };
     polled.timeout = 0;
     poll_acquire(timeout, || {
         let _guard = queue_guard();
-        function(device, &polled, index)
+        // SAFETY: `function` is the driver's `acquire_next_image2`; `polled` outlives the call and
+        // the swapchain is externally synchronised by the guard held here.
+        unsafe { function(device, &raw const polled, index) }
     })
 }
 

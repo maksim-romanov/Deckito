@@ -1,6 +1,51 @@
 line-length = 120
 target-version = "py312"
-extend-exclude = ["reference", "data"]
+extend-exclude = ["data", "decky-plugin/decky.pyi", "decky-plugin/node_modules"]
 
 [lint]
-select = ["E", "F", "I", "UP", "B", "SIM"]
+select = ["ALL"]
+ignore = [
+  "COM812",
+  "ISC001",
+  "CPY",
+  "TD",
+  "FIX",
+]
+unfixable = ["T201", "F841", "ERA001"]
+
+[lint.per-file-ignores]
+"**/test_*.py" = ["S101", "PLR2004", "ANN", "SLF001", "D101", "D102", "D103"]
+# generators share one callable signature; dev tools run fixed argv or a documented command template
+"quality/src/fgquality/generators.py" = ["ARG001"]
+"quality/src/fgquality/*.py" = ["S602", "S603", "S607"]
+"scripts/*.py" = ["S603", "S607", "RUF001"]
+# the Decky frontend calls these methods positionally; COMMAND_TOKEN is a launch-option token, not a secret
+"decky-plugin/main.py" = ["FBT001", "D101", "D102", "D103", "D104", "D105", "D106", "D107"]
+"decky-plugin/py_modules/launch_options.py" = ["S105"]
+# the Decky loader imports the plugin by path; pytest finds tests by rootdir
+"decky-plugin/**" = ["INP001"]
+"reference/tests/**" = ["INP001"]
+"quality/tests/**" = ["INP001", "S603"]
+# the daemon on the Deck owns a fixed FIFO path
+"tools/deck/inputd.py" = ["S108"]
+"scripts/**" = ["T201", "INP001"]
+"tools/**" = ["T201", "INP001"]
+"quality/**" = ["T201"]
+# missing-docstring rules (D101-D107) apply to the package APIs only; scripts, tools and the Decky entry point have no importers (the Decky loader calls main.py)
+"{scripts,tools}/**" = ["D101", "D102", "D103", "D104", "D105", "D106", "D107"]
+"reference/src/fgref/{clip_lab,edge_experiments,gpu_match,lab,lavapipe_match,triplet_eval,variants_eval}.py" = ["T201"]
+
+[lint.pydocstyle]
+convention = "google"
+
+[lint.pylint]
+max-args = 7
+
+[lint.mccabe]
+max-complexity = 10
+
+[lint.flake8-annotations]
+mypy-init-return = true
+
+[format]
+docstring-code-format = true

@@ -1,0 +1,8 @@
+{
+  "$schema": "https://raw.githubusercontent.com/streetsidesoftware/cspell/main/cspell.schema.json",
+  "version": "0.2",
+  "language": "en,en-GB",
+  "dictionaryDefinitions": [{ "name": "project-words", "path": "./project-words.txt", "addWords": true }],
+  "dictionaries": ["project-words", "typescript", "node", "html", "css", "npm"],
+  "ignorePaths": ["node_modules", "dist", ".astro", "pnpm-lock.yaml", "*.json"]
+}

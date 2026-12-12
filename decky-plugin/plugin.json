@@ -5,7 +5,7 @@
   "api_version": 2,
   "publish": {
     "tags": ["frame-generation"],
-    "description": "Switch Deckito on and off, cap real frames per second and watch live frame timings.",
+    "description": "Switch Deckito LFG on and off, cap real frames per second and watch live frame timings.",
     "image": ""
   }
 }

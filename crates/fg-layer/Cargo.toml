@@ -9,5 +9,9 @@ version.workspace = true
 crate-type = ["cdylib"]
 
 [dependencies]
+fg-core = { path = "../fg-core" }
 fg-gpu = { path = "../fg-gpu" }
 ash = { version = "0.38", default-features = false, features = ["std", "debug"] }
+
+[lints]
+workspace = true

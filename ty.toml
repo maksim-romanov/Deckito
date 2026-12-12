@@ -1,0 +1,17 @@
+[environment]
+python = ".venv"
+python-version = "3.12"
+extra-paths = ["decky-plugin/py_modules"]
+
+[src]
+include = ["reference/src", "reference/tests", "quality/src", "quality/tests", "decky-plugin/main.py", "decky-plugin/py_modules", "decky-plugin/tests", "scripts", "tools"]
+exclude = ["data"]
+
+[rules]
+all = "error"
+
+[[overrides]]
+include = ["tools/deck/inputd.py"]
+
+[overrides.rules]
+import-not-found = "ignore"

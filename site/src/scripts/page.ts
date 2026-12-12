@@ -1,25 +1,13 @@
 import { all, required } from "../core/dom";
-import { Scene } from "../core/scene";
-import { announceScene, announceSceneFailure } from "../core/scene-events";
-import type { SceneCatalog, SceneData } from "../core/types";
+import { Scene } from "../core/model/scene";
+import type { SceneCatalog } from "../core/model/types";
+import { createCachedLoader } from "../core/player/cached-loader";
+import { announceScene, announceSceneFailure } from "../core/player/scene-events";
+import { createHttpSceneData } from "./http-scene-data";
 
 const catalog = JSON.parse(required(document, "#catalog").textContent ?? "{}") as SceneCatalog;
-const loaded = new Map<string, Promise<Scene>>();
-
-function loadScene(id: string): Promise<Scene> {
-  let pending = loaded.get(id);
-  if (!pending) {
-    pending = fetch(`${catalog.base}/scenes/${id}.json?v=${catalog.version}`)
-      .then((response) => {
-        if (!response.ok) throw new Error(String(response.status));
-        return response.json() as Promise<SceneData>;
-      })
-      .then((data) => new Scene(data));
-    pending.catch(() => loaded.delete(id));
-    loaded.set(id, pending);
-  }
-  return pending;
-}
+const fetchSceneData = createHttpSceneData(catalog);
+const loadScene = createCachedLoader(async (id) => new Scene(await fetchSceneData(id)));
 
 const buttons = all<HTMLButtonElement>(document, "[data-scene]");
 let latest = "";

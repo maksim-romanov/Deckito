@@ -7,32 +7,32 @@ Recorded RDR2 dumps live in the ignored `data/` folder and are never published. 
 | `gate.sh` | t=0.5 output on one recorded pair must hash to `golden.sha256` (run after every shader change; `--update` only for a deliberate change). |
 | `evaluate.py` | Halo benchmark on 20 triples with real ground truth (below). Current generator: `halo_score` 8.61. |
 | `quad.py` | Ground truth for t=1/3 and 2/3 (frames Q..Q+3, game velocity chained over three steps, so pessimistic). `--extra '--vignette 1.2'` passes flags to `fg-bench`. |
-| `pairs-live.json` | Frame triples from the 30 fps live recording; use with `FG_DATA=<dir with dumps>/ FG_PAIRS=quality/pairs-live.json python3 evaluate.py ...` (the dumps are not in git). |
+| `pairs-live.json` | Frame triples from the 30 fps live recording; use with `FG_DATA=<dir with dumps>/ FG_PAIRS=quality/src/fgquality/data/pairs-live.json uv run fg-evaluate ...` (the dumps are not in git). |
 | `character.py` | Edge and ghost metrics on the same t=1/3, 2/3 frames: edge raggedness, ghost energy, sharpness, flicker between the two frames. |
 | `tsweep.py` | Ground-truth-free coherence check across t: hand-over to the real frames, monotonicity, jumps. Baseline in `baseline-tsweep.json`. |
 
 ```sh
-python3 -I evaluate.py --generator-cmd "../target/release/fg-bench --previous {prev} --current {cur} --velocity {vel} --presented {pres} --depth-previous {dprev} --depth-current {dcur} --output {out} --t 0.5 --iterations 1" --name current
-python3 -I tsweep.py --pairs 2 --json out.json
+uv run fg-evaluate --generator-cmd "target/release/fg-bench --previous {prev} --current {cur} --velocity {vel} --presented {pres} --depth-previous {dprev} --depth-current {dcur} --output {out} --t 0.5 --iterations 1" --name current
+uv run fg-tsweep --pairs 2 --json out.json
 ```
 
 # Halo benchmark for frame generators
 
-Files: `evaluate.py` (CLI + `evaluate()` API), `fgmetric.py` (data, ground truth, metrics), `generators.py` (numpy port of
+Files: `evaluate.py` (CLI + `evaluate()` API), `domain.py`, `dumps.py`, `imaging.py`, `metrics.py`, `bench.py` (types, dump loading, array math, ground truth and metrics, fg-bench runner), `generators.py` (numpy port of
 the production shaders + degraded variants), `pairs.py`/`pairs.json` (20 triples), `proxy_check.py` (bias study),
 `crops.py` (side-by-side crops). Runtime: about 15-30 s per generator for 20 pairs (8 processes).
 
 ## Usage
 ```
-python3 evaluate.py --builtin all                         # reference generators
-python3 evaluate.py --generator-cmd 'bench-old --previous {prev} --current {cur} --velocity {vel} --presented {pres} \
+uv run fg-evaluate --builtin all                         # baseline generators: blend50, copy-cur, copy-prev
+uv run fg-evaluate --generator-cmd 'bench-old --previous {prev} --current {cur} --velocity {vel} --presented {pres} \
    --depth-previous {dprev} --depth-current {dcur} --output {out} --t 0.5 --iterations 1 --radius 2' --name mine
-python3 evaluate.py --generator-py proto.py:generate --name proto   # numpy prototype
-python3 evaluate.py ... --save-dir out/ --json out.json --scenes run --vel naive
+uv run fg-evaluate --generator-py proto.py:generate --name proto   # numpy prototype
+uv run fg-evaluate ... --save-dir out/ --json out.json --scenes run --vel naive
 ```
 Several `--generator-*`/`--builtin` can be combined; the first one is the baseline for the paired table
 (relative delta of `tol_band`, +-stderr, wins out of 20 frames).
-Python: `from evaluate import evaluate; evaluate(fn, name="x")`, with
+Python: `from fgquality.evaluate import evaluate; evaluate(fn, dumps, pairs, name="x")` (`dumps` a `DumpDirectory`, `pairs` from `load_pairs()`), with
 `fn(prev_hudless f32 HxWx3, cur_hudless, vel f32 HxWx2, depth_prev, depth_cur, presented u8 HxWx3) -> u8 HxWx3 RGB`.
 Command mode gets the original dump files (hudless/depth/swapchain of P-1 and P+1) plus a temp float16 velocity file;
 output = 1280x800 RGBA8 raw, t=0.5.
@@ -75,6 +75,7 @@ Bias study (`proxy_check.py`, numbers in `work/proxy.json`), what I found:
 
 ## Validation: do numbers rank candidates like crops do?
 Overall `tol_band` / `halo_score` (composed flow), paired change vs bench-r2 and wins in 20 frames:
+The shader variants in the table below (np-port, r0/r2/r6, warp-*-only, flow-only, cons-*, occ-*) came from a numpy port of an earlier shader design that was removed from `fgquality`; evaluate the current shaders with `--generator-cmd` and fg-bench.
 | generator | tol_band | halo_score | vs baseline | notes |
 |---|---|---|---|---|
 | bench-r2 = np-port | 0.0216 | 11.97 | - | GPU shader and numpy port agree (mean diff 0.07/255) |
@@ -87,6 +88,11 @@ Overall `tol_band` / `halo_score` (composed flow), paired change vs bench-r2 and
 Raw MAE ranks the same coarse classes but spans only 1.5x (blend50 0.085 vs baseline 0.058 band MAE); the tolerant
 metric spans 2x and separates radius 0 from 2 (raw band MAE: 0.0604 vs 0.0579, +4%, similar).
 Crops: `work/crop_run_char.png` (frame 210046, character) and `work/crop_run_pole.png` (210044, pole/railing).
+
+## Shader check on a CPU Vulkan driver
+`quality/lavapipe/run.sh [DUMP_DIR [FRAME ...]]` builds `fg-bench` in an Alpine container, runs the real shaders on lavapipe
+and compares each frame with the local GPU using the `gpu_match` criteria (`fgref.lavapipe_match`). Needs Docker, the
+recorded dumps inside the repository and a local Vulkan GPU; the first run downloads the image and crates.
 
 ## Caveats
 * Resolution: roughly 3% relative differences are detectable with 20 pairs; sub-1% (r2 vs r6) are not.

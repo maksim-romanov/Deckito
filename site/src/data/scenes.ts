@@ -1,4 +1,4 @@
-import type { SceneCatalog, SceneData, SceneSummary } from "../core/types";
+import type { SceneCatalog, SceneData, SceneSummary } from "../core/model/types";
 import { parseSceneManifest, type SceneManifest } from "./scene-schema";
 
 const manifests: SceneManifest[] = Object.entries(

@@ -26,8 +26,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
-      - run: uvx ruff format --check .
-      - run: uvx ruff check .
+      - run: uv sync --locked
+      - run: uv run ruff format --check .
+      - run: uv run ty check
+      - run: bash .claude/hooks/python-ratchet.sh
+      - run: uv run pytest -q
   plugin:
     runs-on: ubuntu-latest
     steps:
@@ -41,9 +44,7 @@ jobs:
         working-directory: decky-plugin
       - run: pnpm install --frozen-lockfile
         working-directory: decky-plugin
-      - run: pnpm lint
-        working-directory: decky-plugin
-      - run: pnpm build
+      - run: pnpm verify
         working-directory: decky-plugin
   site:
     runs-on: ubuntu-latest
@@ -58,6 +59,10 @@ jobs:
       - run: pnpm lint
         working-directory: site
       - run: pnpm check
+        working-directory: site
+      - run: pnpm spell
+        working-directory: site
+      - run: pnpm knip
         working-directory: site
       - run: pnpm test
         working-directory: site

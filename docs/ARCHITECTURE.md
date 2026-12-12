@@ -1,5 +1,7 @@
 # Architecture
 
+Deckito LFG (Low-end Frame Generation).
+
 Goal: RDR2 on the Steam Deck OLED at native 1280x800 and 90 Hz, without losing sharpness. That is why there is no upscaler and no generator that sees only the picture: the layer takes the game's own velocity and depth.
 
 ## Data from the game
@@ -31,11 +33,12 @@ For every moment `t` between the frames (1/3 and 2/3 at ×3) there are three pas
 ## Layer (`crates/fg-layer`)
 
 - The `vkQueuePresentKHR` hook copies the three buffers, starts generation and hands control back to the game. The swapchain gets spare images (`3N+4`, 13 at ×3).
-- `real_fps_limit` keeps the game at a set real frame rate (30 at ×3 on 90 Hz). Reading the Steam limit through `xprop` is not verified on the Deck, so set the limit explicitly. With `auto = true` the layer takes `target_fps` and picks the mode itself: no generation, ×2 (limit target/2) or ×3 (target/3); with `exact_fill = true` the game runs at its own speed up to the target and the missing frames are scheduled on the display grid (`fill.rs`).
+- Spare swapchain images for generated frames are taken ahead of time by the `deckfg-spares` thread (`spare_pool.rs`, polls with `try_lock` on the queue lock, keeps 3 ready); the present hook only collects what is ready and never waits, so a frame that finds fewer images goes out with fewer generated frames. `vkCmdDraw*`, `vkCmdDispatch*` and `vkCmdBeginRendering*` are hooked only when a capture is requested before the game starts (`DECKFG_FRAMES`, `dump_frames`).
+- `real_fps_limit` keeps the game at a set real frame rate (30 at ×3 on 90 Hz). Reading the Steam limit through `xprop` is not verified on the Deck, so set the limit explicitly. With `auto = true` the layer takes `target_fps` and picks the mode itself: no generation, ×2 (limit target/2) or ×3 (target/3); with `exact_fill = true` the game runs at its own speed up to the target and the missing frames are scheduled on the display grid (`fill.rs`). With `fill_even = true` (`even.rs`) the grid carries an even timeline instead: each slot shows its own moment, and a real frame that misses a slot is replaced by an interpolated one blitted into the game's own swapchain image after the interpolation has read it.
 - The presenter thread executes presents on a schedule. `pacing` builds the schedule: the interval between real frames is smoothed, and generated frames are placed at fractions of the interval. Two presents are never closer than `min_present_gap_micros` (default 11100 µs, the 90 Hz period). Before, the first frame left late by the generation time and the second right behind it, so every triple had a 22 ms interval.
 - Without `DECKFG_ENABLE=1` the layer is inactive. A game profile is a TOML file in `~/.config/deck-framegen/profiles/`, reloaded every 60 frames.
 - A watchdog writes "present stuck" to `layer.log` when a present does not return for over a second.
-- Frame recording for analysis (`dump_frames`) runs on a background thread and does not slow the game.
+- Frame recording for analysis is a burst of consecutive frames (`dump_burst`, `tools/deck/record-burst.sh`): the copy stage writes the inputs into a preallocated ring of cached host memory in the same command buffer, a `SCHED_IDLE` thread writes the files. The game never waits for it: with no free slot the frame is skipped and listed in `dump-gaps.txt`. `dump_frames` stays for one-off exploration of unknown games and does slow the game.
 - Do not run it together with MAKO, lsfg-vk or OptiScaler FG.
 
 ## Packages
@@ -43,7 +46,10 @@ For every moment `t` between the frames (1/3 and 2/3 at ×3) there are three pas
 | Package | Purpose |
 |---|---|
 | `fg-gpu` | passes, resources, GLSL (SPIR-V is committed) |
+| `fg-core` | logic that makes no Vulkan calls: profile, pacing, fill planning, timing; each module is tested alone |
 | `fg-layer` | the layer for the game process, `cdylib`, `panic = unwind` (hooks catch panics and return the game to normal presenting) |
 | `fg-bench` | runs recorded frames, measurements, image output |
 | `quality/` | quality benchmarks and the golden hash (`gate.sh`) |
 | `decky-plugin/` | control panel in Decky Loader |
+
+Generation runs on two lanes (`generate.rs`): each owns its command buffers, fences, outputs and `FrameGen`. A frame uses the next idle lane; the game thread never waits for GPU work of an earlier frame, and with both lanes busy the frame goes out without generated frames (`generation-skipped` in `layer.log`). The store copy starts with an `ALL_COMMANDS` barrier, so overwriting a slot waits on the GPU for generation that still reads it.

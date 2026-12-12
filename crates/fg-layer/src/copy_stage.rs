@@ -2,9 +2,11 @@ use ash::vk;
 use ash::vk::Handle;
 use std::time::Instant;
 
-use crate::present::mark_submitted;
-use crate::state::*;
-use crate::swapchain::*;
+use crate::dump::swapchain_extent;
+use crate::dump::swapchain_images;
+use crate::registry::dispatch_key;
+use crate::state::lock;
+use crate::sync::mark_submitted;
 use crate::{dump, store};
 
 static LAST_SOURCE_LAYOUTS: std::sync::Mutex<Option<[i32; 3]>> = std::sync::Mutex::new(None);
@@ -15,7 +17,7 @@ pub(crate) fn log_source_layouts(sources: &[store::Source; 3]) {
     let current = sources.map(|source| source.layout.as_raw());
     let mut last = LAST_SOURCE_LAYOUTS
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if *last == Some(current) {
         return;
     }
@@ -40,32 +42,40 @@ pub(crate) unsafe fn copy_inputs(
     let key = dispatch_key(queue.as_raw());
     let (tools, family, formats, extent, sources, mut store) = {
         let mut state = lock();
-        if state.copy_disabled {
+        if state.copying.copy_disabled {
             return None;
         }
-        let tools = state.tools.get(&key).cloned()?;
-        let family = state.queue_families.get(&queue.as_raw()).copied()?;
-        let Some(roles) = state.roles else {
-            if let Some(mut stale) = state.store.take() {
+        let tools = state.devices.tools.get(&key).cloned()?;
+        let family = state.tracking.queue_families.get(&queue.as_raw()).copied()?;
+        let Some(roles) = state.analysis.roles else {
+            if let Some(mut stale) = state.copying.store.take() {
                 drop(state);
-                let _ = tools.device.queue_wait_idle(queue);
-                stale.destroy(&tools.device);
+                // SAFETY: the caller holds QUEUE_LOCK, so nothing else submits to this queue.
+                let _ = unsafe { tools.device.queue_wait_idle(queue) };
+                // SAFETY: the queue is idle, so the stale store's resources are not in use.
+                unsafe { stale.destroy(&tools.device) };
             }
             return None;
         };
-        let (_, extent) = swapchain_extent(&state, info)?;
-        let format_of = |raw: u64| state.images.get(&raw).map(|image| image.format);
+        // SAFETY: the caller's present info is valid for this call and the state lock is held.
+        let (_, extent) = unsafe { swapchain_extent(&state.devices.swapchains, info) }?;
+        let format_of = |raw: u64| state.tracking.images.get(&raw).map(|image| image.format);
         let formats = [
             format_of(roles.velocity)?,
             format_of(roles.depth)?,
             format_of(roles.hudless)?,
         ];
         let layout_of = |raw: u64, format: vk::Format| {
-            state.layouts.get(&raw).copied().unwrap_or(if dump::has_depth(format) {
-                vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL
-            } else {
-                vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL
-            })
+            state
+                .tracking
+                .layouts
+                .get(&raw)
+                .copied()
+                .unwrap_or(if dump::has_depth(format) {
+                    vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL
+                } else {
+                    vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL
+                })
         };
         let sources = [
             store::Source {
@@ -81,7 +91,7 @@ pub(crate) unsafe fn copy_inputs(
                 layout: layout_of(roles.hudless, formats[2]),
             },
         ];
-        let store = state.store.take();
+        let store = state.copying.store.take();
         (tools, family, formats, extent, sources, store)
     };
     log_source_layouts(&sources);
@@ -90,14 +100,18 @@ pub(crate) unsafe fn copy_inputs(
         .as_ref()
         .is_some_and(|existing| !existing.matches(&formats, extent))
     {
-        let _ = tools.device.queue_wait_idle(queue);
+        // SAFETY: the caller holds QUEUE_LOCK, so nothing else submits to this queue.
+        let _ = unsafe { tools.device.queue_wait_idle(queue) };
         if let Some(mut stale) = store.take() {
-            stale.destroy(&tools.device);
+            // SAFETY: the queue is idle, so the stale store's resources are not in use.
+            unsafe { stale.destroy(&tools.device) };
         }
     }
     if store.is_none() {
         let started = Instant::now();
-        match store::Store::new(&tools.device, &tools.memory, family, formats, extent) {
+        // SAFETY: device, memory and family come from the tools of this queue's device.
+        let created = unsafe { store::Store::new(&tools.device, &tools.memory, family, formats, extent) };
+        match created {
             Ok(created) => {
                 store = Some(created);
                 let line = format!("store created in {:.1} ms\n", started.elapsed().as_secs_f64() * 1000.0);
@@ -105,40 +119,78 @@ pub(crate) unsafe fn copy_inputs(
             }
             Err(error) => {
                 let mut state = lock();
-                state.copy_disabled = true;
+                state.copying.copy_disabled = true;
                 state.append("layer.log", &format!("store creation failed: {error}\n"));
                 return None;
             }
         }
     }
 
-    let waits: &[vk::Semaphore] = if (*info).wait_semaphore_count == 0 || (*info).p_wait_semaphores.is_null() {
+    // SAFETY: the caller's present info is valid for this call.
+    let wait_count = unsafe { (*info).wait_semaphore_count };
+    // SAFETY: same present info.
+    let wait_pointer = unsafe { (*info).p_wait_semaphores };
+    let waits: &[vk::Semaphore] = if wait_count == 0 || wait_pointer.is_null() {
         &[]
     } else {
-        std::slice::from_raw_parts((*info).p_wait_semaphores, (*info).wait_semaphore_count as usize)
+        // SAFETY: the present info holds wait_count semaphores at the non-null wait_pointer for this call.
+        unsafe { std::slice::from_raw_parts(wait_pointer, wait_count as usize) }
     };
     let started = std::time::Instant::now();
     mark_submitted();
-    let overlay_target = overlay_image(&tools, store.as_mut().unwrap(), info, show_overlay);
-    let outcome = store
-        .as_mut()
-        .unwrap()
-        .copy_frame(&tools.device, queue, &sources, waits, overlay_target);
+    let granted = if crate::record_session::RECORDER_ACTIVE.load(std::sync::atomic::Ordering::Relaxed) {
+        // SAFETY: the caller's present info is valid for this call.
+        let swapchain_image = unsafe { current_swapchain_image(&tools, info) };
+        crate::record_session::request(&mut lock().recording(), store.as_ref().unwrap().id, swapchain_image)
+    } else {
+        None
+    };
+    // SAFETY: the caller's present info is valid for this call.
+    let overlay_target =
+        unsafe { overlay_image(&tools, store.as_mut().unwrap(), info, show_overlay && granted.is_none()) };
+    // SAFETY: the caller holds QUEUE_LOCK; sources are live game images and waits are the present's own semaphores.
+    let outcome = unsafe {
+        store.as_mut().unwrap().copy_frame(
+            &tools.device,
+            queue,
+            &sources,
+            waits,
+            overlay_target,
+            granted.as_ref().map(|granted| &granted.target),
+        )
+    };
     let elapsed = started.elapsed().as_nanos();
+    let recorded_slot = store
+        .as_ref()
+        .and_then(|store| store.last_written.map(|slot| (slot, store.slot_generation(slot))));
     let mut state = lock();
-    state.store = store;
+    state.copying.store = store;
+    if let Some(granted) = &granted {
+        match (&outcome, recorded_slot) {
+            (Ok(_), Some((slot, generation))) => {
+                crate::record_session::submitted(
+                    &mut state.recording(),
+                    granted,
+                    slot,
+                    generation,
+                    (elapsed / 1000) as u64,
+                );
+            }
+            _ => crate::record_session::failed(&mut state.recording(), granted),
+        }
+    }
     match outcome {
         Ok(semaphore) => {
-            state.copy_nanos += elapsed;
-            state.copy_count += 1;
+            state.copying.copy_nanos += elapsed;
+            state.copying.copy_count += 1;
             Some(semaphore)
         }
         Err(error) => {
-            state.copy_failures += 1;
-            let failures = state.copy_failures;
+            state.copying.copy_failures += 1;
+            let failures = state.copying.copy_failures;
             state.append("layer.log", &format!("copy failed ({failures}): {error}\n"));
             if failures >= 5 {
-                state.copy_disabled = true;
+                state.copying.copy_disabled = true;
             }
             None
         }
@@ -152,15 +204,42 @@ pub(crate) unsafe fn overlay_image(
     info: *const vk::PresentInfoKHR<'_>,
     show: bool,
 ) -> Option<vk::Image> {
-    if !show || (*info).swapchain_count != 1 {
+    // SAFETY: the caller's present info is valid for this call.
+    let swapchain_count = unsafe { (*info).swapchain_count };
+    if !show || swapchain_count != 1 {
         store.hide_overlay();
         return None;
     }
-    if crate::overlay::refresh_due() {
-        let real = crate::overlay::rate(&crate::overlay::REAL_EMA_MICROS);
-        let shown = crate::overlay::rate(&crate::overlay::SHOWN_EMA_MICROS);
-        store.set_overlay(&crate::overlay::render(&crate::overlay::lines(real, shown)));
+    if fg_core::overlay::refresh_due() {
+        let now = fg_core::overlay::now_micros();
+        let real = fg_core::overlay::REAL_FRAMES.rates(now);
+        let shown = fg_core::overlay::SHOWN_FRAMES.rates(now);
+        let bitmap = fg_core::overlay::render(&fg_core::overlay::lines(real, shown));
+        // SAFETY: the caller holds QUEUE_LOCK, so the overlay buffer is not in use by the GPU while it is rewritten.
+        unsafe { store.set_overlay(&bitmap) };
     }
-    let images = swapchain_images(tools, *(*info).p_swapchains).ok()?;
-    images.get(*(*info).p_image_indices as usize).copied()
+    // SAFETY: the caller's present info is valid for this call.
+    unsafe { current_swapchain_image(tools, info) }
+}
+
+pub(crate) unsafe fn current_swapchain_image(
+    tools: &dump::Tools,
+    info: *const vk::PresentInfoKHR<'_>,
+) -> Option<vk::Image> {
+    // SAFETY: the caller's present info is valid for this call.
+    let swapchain_count = unsafe { (*info).swapchain_count };
+    if swapchain_count != 1 {
+        return None;
+    }
+    // SAFETY: the present info is valid and swapchain_count == 1.
+    let swapchains = unsafe { (*info).p_swapchains };
+    // SAFETY: p_swapchains points to one handle.
+    let swapchain = unsafe { *swapchains };
+    // SAFETY: the swapchain belongs to the device the tools were created for.
+    let images = unsafe { swapchain_images(tools, swapchain) }.ok()?;
+    // SAFETY: the present info is valid and p_image_indices holds one index per swapchain.
+    let image_indices = unsafe { (*info).p_image_indices };
+    // SAFETY: p_image_indices points to one index.
+    let image_index = unsafe { *image_indices };
+    images.get(image_index as usize).copied()
 }

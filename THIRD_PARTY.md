@@ -8,7 +8,7 @@ Deckito is MIT licensed (`LICENSE`). It links or bundles the following.
 |---|---|
 | `ash` 0.38 | MIT OR Apache-2.0 |
 
-The shipped layer depends only on `ash` and the workspace crate `fg-gpu` (`cargo tree -p fg-layer`). The benchmark tool `fg-bench` also uses `libloading` (ISC) and is not distributed.
+The shipped layer depends only on `ash` and the workspace crates `fg-core` and `fg-gpu` (`cargo tree -p fg-layer`). The benchmark tool `fg-bench` also uses `libloading` (ISC) and is not distributed.
 
 ## Decky plugin (bundled into `dist/index.js`)
 

@@ -1,7 +1,7 @@
 {
   "$schema": "https://biomejs.dev/schemas/2.6.10/schema.json",
   "files": {
-    "includes": ["src/**/*.ts", "src/**/*.css", "*.mjs", "*.json"]
+    "includes": ["src/**/*.ts", "src/**/*.css", "*.mjs", "*.json", "scripts/*.mjs"]
   },
   "formatter": {
     "indentStyle": "space",
@@ -11,12 +11,127 @@
   "linter": {
     "rules": {
       "complexity": {
-        "useLiteralKeys": "off"
+        "useLiteralKeys": "off",
+        "noExcessiveCognitiveComplexity": {
+          "level": "error",
+          "options": {
+            "maxAllowedComplexity": 19
+          }
+        }
       },
       "preset": "recommended",
       "style": {
-        "noDescendingSpecificity": "off"
+        "noDescendingSpecificity": "off",
+        "noNonNullAssertion": "error"
+      },
+      "suspicious": {
+        "noImportCycles": "error"
+      },
+      "performance": {
+        "noBarrelFile": "error"
       }
     }
-  }
+  },
+  "assist": {
+    "actions": {
+      "source": {
+        "organizeImports": "on"
+      }
+    }
+  },
+  "overrides": [
+    {
+      "includes": ["src/core/model/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": [
+                      "**/scripts/**",
+                      "**/components/**",
+                      "**/pages/**",
+                      "**/layouts/**",
+                      "**/math/**",
+                      "**/render/**",
+                      "**/player/**",
+                      "**/core/dom"
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/core/math/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": [
+                      "**/scripts/**",
+                      "**/components/**",
+                      "**/pages/**",
+                      "**/layouts/**",
+                      "**/render/**",
+                      "**/player/**",
+                      "**/core/dom"
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/core/render/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["**/scripts/**", "**/components/**", "**/pages/**", "**/layouts/**", "**/player/**"]
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/core/player/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["**/scripts/**", "**/components/**", "**/pages/**", "**/layouts/**"]
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
 }

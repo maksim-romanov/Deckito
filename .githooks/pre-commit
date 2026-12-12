@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Enable with: git config core.hooksPath .githooks
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+staged=$(git diff --cached --name-only)
+
+if grep -qE '\.rs$|Cargo\.(toml|lock)$|clippy\.toml$' <<< "$staged"; then
+  cargo fmt --all --check
+  cargo clippy --workspace --all-targets --locked -- -D warnings
+  cargo test --workspace --quiet
+  bash .claude/hooks/lint-ratchet.sh < /dev/null
+fi
+
+if grep -qE '\.py$|^ruff\.toml$|^ty\.toml$|^uv\.lock$|pyproject\.toml$' <<< "$staged"; then
+  # Check exactly what is staged: export the index, reuse the real virtualenv without syncing it
+  # (a sync would repoint its editable installs at the snapshot), and put the snapshot sources first.
+  root=$PWD
+  snapshot=$(mktemp -d)
+  trap 'rm -rf "$snapshot"' EXIT
+  git checkout-index --all --prefix="$snapshot/"
+  ln -s "$root/.venv" "$snapshot/.venv"
+  [ ! -d "$root/data" ] || ln -s "$root/data" "$snapshot/data"
+  cd "$snapshot"
+  export UV_NO_SYNC=1 CLAUDE_PROJECT_DIR="$snapshot" PYTHONPATH="$snapshot/reference/src:$snapshot/quality/src"
+  uv run ruff format --check .
+  uv run ty check --no-progress
+  uv run pytest -q
+  CI=1 bash .claude/hooks/python-ratchet.sh < /dev/null
+fi
+
+if grep -qE '^decky-plugin/(src/|package\.json|biome\.json|tsconfig\.json|pnpm-lock\.yaml)' <<< "$staged"; then
+  (cd decky-plugin && pnpm verify)
+fi
+
+if grep -qE '^site/(src/|scripts/|package\.json|biome\.json|pnpm-lock\.yaml)' <<< "$staged"; then
+  (cd site && pnpm verify:all)
+fi

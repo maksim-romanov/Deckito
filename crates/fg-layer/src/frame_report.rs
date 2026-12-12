@@ -2,13 +2,14 @@ use ash::vk;
 use std::sync::atomic::Ordering;
 use std::time::Instant;
 
-use crate::probe::*;
-use crate::registry::*;
+use crate::dump::swapchain_extent;
+use crate::probe::{analysis_input, dump_frame};
+use crate::registry::CAPTURING;
 use crate::roles;
-use crate::state::*;
-use crate::stats::{stats, SHOWN_TOTAL};
-use crate::swapchain::*;
-use crate::sync::*;
+use crate::state::lock;
+use crate::sync::{LAST_PRESENT, PRESENT_ACTIVE};
+use fg_core::paths::read_dump_frames;
+use fg_core::stats::{stats, SHOWN_TOTAL};
 
 const FAST_ANALYSIS_ATTEMPTS: u32 = 300;
 
@@ -24,22 +25,25 @@ fn analysis_spacing(attempts: u32) -> u64 {
 pub(crate) unsafe fn finish_frame(queue: vk::Queue, info: *const vk::PresentInfoKHR<'_>, analyse_roles: bool) {
     let dump_now = {
         let state = lock();
-        state.capture && state.dump_frames.contains(&state.frame)
+        state.analysis.capture && state.analysis.dump_frames.contains(&state.frame)
     };
     if dump_now {
-        dump_frame(queue, info);
+        // SAFETY: the caller passes the queue and present info of the present being hooked, valid for this call.
+        unsafe { dump_frame(queue, info) };
     }
     {
         let mut state = lock();
         let analysis_started = Instant::now();
-        if state.capture {
+        if state.analysis.capture {
             state.write_frame_report();
         }
-        if state.capture && state.roles.is_none() && !state.copy_disabled {
-            if let Some((format, extent)) = swapchain_extent(&state, info) {
+        if state.analysis.capture && state.analysis.roles.is_none() && !state.copying.copy_disabled {
+            // SAFETY: the caller's present info is valid for this call.
+            let extent_info = unsafe { swapchain_extent(&state.devices.swapchains, info) };
+            if let Some((format, extent)) = extent_info {
                 let input = analysis_input(&state, extent, format);
                 if let Some(found) = roles::identify(&input, extent.width, extent.height) {
-                    let serial = |raw: u64| state.images.get(&raw).map(|image| image.serial).unwrap_or(0);
+                    let serial = |raw: u64| state.tracking.images.get(&raw).map(|image| image.serial).unwrap_or(0);
                     let line = format!(
                         "frame {}: roles velocity=img#{} depth=img#{} hudless=img#{}\n",
                         state.frame,
@@ -48,7 +52,7 @@ pub(crate) unsafe fn finish_frame(queue: vk::Queue, info: *const vk::PresentInfo
                         serial(found.hudless),
                     );
                     state.append("layer.log", &line);
-                    state.roles = Some(found);
+                    state.analysis.roles = Some(found);
                 }
             }
             let line = format!(
@@ -60,12 +64,15 @@ pub(crate) unsafe fn finish_frame(queue: vk::Queue, info: *const vk::PresentInfo
         if state.frame.is_multiple_of(120) {
             let fresh = read_dump_frames();
             let upcoming = state.frame;
-            state.capture_frames.retain(|frame| *frame <= upcoming);
+            state.analysis.capture_frames.retain(|frame| *frame <= upcoming);
             state
+                .analysis
                 .capture_frames
                 .extend(fresh.iter().copied().filter(|frame| *frame > upcoming));
-            state.dump_frames = fresh;
+            state.analysis.dump_frames = fresh;
         }
+        // SAFETY: the caller's queue and present info are valid for this call and the state lock is held.
+        unsafe { crate::record_session::tick(&mut state.recording(), queue, info) };
         state.frame += 1;
         if state.frame.is_multiple_of(60) {
             let millis = std::time::SystemTime::now()
@@ -81,73 +88,106 @@ pub(crate) unsafe fn finish_frame(queue: vk::Queue, info: *const vk::PresentInfo
             state.append("counters.log", &line);
         }
         let analyse = analyse_roles
-            && state.roles.is_none()
-            && !state.copy_disabled
-            && state.frame % analysis_spacing(state.analysis_attempts) == 60;
+            && state.analysis.roles.is_none()
+            && !state.copying.copy_disabled
+            && state.frame % analysis_spacing(state.analysis.analysis_attempts) == 60;
         if analyse {
-            state.analysis_attempts += 1;
+            state.analysis.analysis_attempts += 1;
         }
-        state.capture = state.capture_frames.contains(&state.frame) || analyse;
-        CAPTURING.store(state.capture, Ordering::Relaxed);
-        state.passes.clear();
-        state.open_pass.clear();
-        state.loose_dispatches = 0;
-        if state.frame.is_multiple_of(600) && state.copy_count > 0 {
+        state.analysis.capture = state.analysis.capture_frames.contains(&state.frame) || analyse;
+        CAPTURING.store(state.analysis.capture, Ordering::Relaxed);
+        state.analysis.passes.clear();
+        state.analysis.open_pass.clear();
+        state.analysis.loose_dispatches = 0;
+        if state.frame.is_multiple_of(600) && state.copying.copy_count > 0 {
             let line = format!(
                 "frame {}: copied {} frames, average cpu cost {} us\n",
                 state.frame,
-                state.copy_count,
-                state.copy_nanos / state.copy_count as u128 / 1000,
+                state.copying.copy_count,
+                state.copying.copy_nanos / u128::from(state.copying.copy_count) / 1000,
             );
             state.append("layer.log", &line);
+        }
+        if state.frame.is_multiple_of(600) && fg_core::timing::enabled() {
+            if let Some(batch) = state
+                .cadence
+                .filler
+                .as_mut()
+                .and_then(fg_core::fill::Filler::take_trace)
+            {
+                let frame = state.frame;
+                let for_summary = std::sync::Arc::clone(&batch);
+                state.append_bytes_built("fill-trace.bin", move || batch.bytes());
+                state.append_built("layer.log", move || format!("frame {frame}: {}", for_summary.summary()));
+            }
         }
         if state.frame.is_multiple_of(600) && PRESENT_ACTIVE.load(Ordering::Relaxed) {
             let counters = stats();
-            let line = format!(
-                "frame {}: present calls {} paired {} degraded {} direct {} no-generation {} pacer-plain {} acquire-failed {} acquire-waited {} next-type {} last-result {} reasons chain {} extended {} limited {} late {} backlog-waits {}\n",
+            let load = |counter: &std::sync::atomic::AtomicU64| counter.load(Ordering::Relaxed);
+            let values = [
                 state.frame,
-                counters.calls.load(Ordering::Relaxed),
-                counters.paired.load(Ordering::Relaxed),
-                counters.degraded.load(Ordering::Relaxed),
-                counters.direct_not_eligible.load(Ordering::Relaxed),
-                counters.no_generation.load(Ordering::Relaxed),
-                counters.pacer_plain.load(Ordering::Relaxed),
-                counters.acquire_failed.load(Ordering::Relaxed),
-                counters.acquire_waited.load(Ordering::Relaxed),
-                counters.first_next_type.load(Ordering::Relaxed),
-                LAST_PRESENT.load(Ordering::Relaxed),
-                counters.reason_chain.load(Ordering::Relaxed),
-                counters.reason_extended.load(Ordering::Relaxed),
-                counters.limited_frames.load(Ordering::Relaxed),
-                counters.late_frames.load(Ordering::Relaxed),
-                counters.backlog_waits.load(Ordering::Relaxed),
-            );
-            state.append("layer.log", &line);
+                load(&counters.calls),
+                load(&counters.paired),
+                load(&counters.degraded),
+                load(&counters.direct_not_eligible),
+                load(&counters.no_generation),
+                load(&counters.pacer_plain),
+                load(&counters.acquire_failed),
+                counters.first_next_type.load(Ordering::Relaxed) as u64,
+                LAST_PRESENT.load(Ordering::Relaxed) as u64,
+                load(&counters.reason_chain),
+                load(&counters.reason_extended),
+                load(&counters.limited_frames),
+                load(&counters.late_frames),
+                load(&counters.backlog_waits),
+                load(&counters.generation_skipped),
+            ];
+            state.append_built("layer.log", move || {
+                format!(
+                    "frame {}: present calls {} paired {} degraded {} direct {} no-generation {} pacer-plain {} acquire-failed {} next-type {} last-result {} reasons chain {} extended {} limited {} late {} backlog-waits {} generation-skipped {}\n",
+                    values[0], values[1], values[2], values[3], values[4], values[5], values[6], values[7],
+                    values[8] as i32, values[9] as i32, values[10], values[11], values[12], values[13], values[14], values[15],
+                )
+            });
         }
-        if state.frame.is_multiple_of(600) {
-            for (name, samples) in [
-                ("real interval", &crate::timing::REAL_INTERVAL),
-                ("shown interval", &crate::timing::SHOWN_INTERVAL),
-                ("present hook cost", &crate::timing::HOOK_COST),
-                ("present lateness", &crate::timing::LATENESS),
-                ("limiter wait", &crate::timing::LIMITER_WAIT),
-                ("backlog wait", &crate::timing::BACKLOG_WAIT),
-                ("copy cost", &crate::timing::COPY_COST),
-                ("generate cost", &crate::timing::GENERATE_COST),
-                ("acquire wait", &crate::timing::ACQUIRE_WAIT),
-            ] {
-                if let Some(line) = crate::timing::report(name, samples) {
-                    let line = format!("frame {}: {line}\n", state.frame);
-                    state.append("layer.log", &line);
+        if state.frame.is_multiple_of(600) && fg_core::timing::enabled() {
+            let spent = fg_core::timing::spent_report(600);
+            state.append_built("layer.log", spent);
+            let series: [(&'static str, &dyn fg_core::timing::Window); 15] = [
+                ("real interval", &fg_core::timing::REAL_INTERVAL),
+                ("shown interval", &fg_core::timing::SHOWN_INTERVAL),
+                ("present hook cost", &fg_core::timing::HOOK_COST),
+                ("present lateness", &fg_core::timing::LATENESS),
+                ("limiter wait", &fg_core::timing::LIMITER_WAIT),
+                ("backlog wait", &fg_core::timing::BACKLOG_WAIT),
+                ("copy cost", &fg_core::timing::COPY_COST),
+                ("generate cost", &fg_core::timing::GENERATE_COST),
+                ("acquire wait", &fg_core::timing::ACQUIRE_WAIT),
+                ("generation fence wait", &fg_core::timing::FENCE_WAIT),
+                ("state lock wait in barrier hook", &fg_core::timing::STATE_LOCK_WAIT),
+                ("queue lock wait in game submit", &fg_core::timing::QUEUE_LOCK_WAIT),
+                ("queue lock held by present hook", &fg_core::timing::QUEUE_HOLD_HOOK),
+                ("queue lock held by presenter", &fg_core::timing::QUEUE_HOLD_PRESENTER),
+                ("queue lock held by spare pool", &fg_core::timing::QUEUE_HOLD_POOL),
+            ];
+            for (name, samples) in series {
+                if let Some(build) = fg_core::timing::report(name, state.frame, samples) {
+                    state.append_built("layer.log", build);
                 }
             }
         }
         if state.frame.is_multiple_of(600) {
-            if let Some(average) = state.generator.as_ref().and_then(|generator| generator.average_gpu()) {
+            if let Some(average) = state
+                .generation
+                .generator
+                .as_ref()
+                .and_then(super::generate::Generator::average_gpu)
+            {
                 let line = format!(
-                    "frame {}: generation gpu {:.3} ms average\n",
+                    "frame {}: generation gpu {:.3} ms per job, {:.3} ms per generated frame\n",
                     state.frame,
-                    average.as_secs_f64() * 1000.0
+                    average.per_job.as_secs_f64() * 1000.0,
+                    average.per_frame.as_secs_f64() * 1000.0
                 );
                 state.append("layer.log", &line);
             }

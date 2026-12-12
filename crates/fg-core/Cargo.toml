@@ -1,0 +1,12 @@
+[package]
+name = "fg-core"
+description = "Logic of the frame-generation layer that makes no Vulkan calls: profile, pacing, fill planning, timing"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+fg-gpu = { path = "../fg-gpu" }
+
+[lints]
+workspace = true

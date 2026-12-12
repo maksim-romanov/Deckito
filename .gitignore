@@ -5,6 +5,7 @@ __pycache__/
 *.pyc
 .DS_Store
 /data
+/lab-sota
 node_modules/
 dist/
 *.tsbuildinfo
@@ -13,3 +14,8 @@ dist/
 
 /site/dist
 /site/.astro
+
+!/.claude/skills/
+!/.claude/agents/
+/decky-plugin/coverage
+/site/coverage

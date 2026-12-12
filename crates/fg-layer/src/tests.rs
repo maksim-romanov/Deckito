@@ -2,6 +2,12 @@
 //! layer that records every call it receives. They pin the loader plumbing and the passthrough
 //! behaviour so that restructuring the layer cannot change what the driver sees.
 
+#![expect(
+    clippy::undocumented_unsafe_blocks,
+    clippy::multiple_unsafe_ops_per_block,
+    reason = "the fake next layer is built from transmuted function pointers that are only called by the tests"
+)]
+
 use crate::loader::*;
 use ash::vk;
 use ash::vk::Handle;
@@ -24,7 +30,7 @@ fn take_trace() -> Vec<&'static str> {
 }
 
 fn handle(key: usize) -> u64 {
-    Box::leak(Box::new([key, 0usize])) as *mut [usize; 2] as u64
+    std::ptr::from_mut::<[usize; 2]>(Box::leak(Box::new([key, 0usize]))) as u64
 }
 
 unsafe extern "system" fn fake_create_instance(
@@ -32,9 +38,11 @@ unsafe extern "system" fn fake_create_instance(
     _: *const vk::AllocationCallbacks<'_>,
     instance: *mut vk::Instance,
 ) -> vk::Result {
-    record("vkCreateInstance");
-    *instance = vk::Instance::from_raw(handle(INSTANCE_KEY));
-    vk::Result::SUCCESS
+    unsafe {
+        record("vkCreateInstance");
+        *instance = vk::Instance::from_raw(handle(INSTANCE_KEY));
+        vk::Result::SUCCESS
+    }
 }
 
 unsafe extern "system" fn fake_create_device(
@@ -43,9 +51,11 @@ unsafe extern "system" fn fake_create_device(
     _: *const vk::AllocationCallbacks<'_>,
     device: *mut vk::Device,
 ) -> vk::Result {
-    record("vkCreateDevice");
-    *device = vk::Device::from_raw(handle(DEVICE_KEY));
-    vk::Result::SUCCESS
+    unsafe {
+        record("vkCreateDevice");
+        *device = vk::Device::from_raw(handle(DEVICE_KEY));
+        vk::Result::SUCCESS
+    }
 }
 
 unsafe extern "system" fn fake_memory_properties(_: vk::PhysicalDevice, _: *mut vk::PhysicalDeviceMemoryProperties) {
@@ -72,9 +82,11 @@ unsafe extern "system" fn fake_create_image(
     _: *const vk::AllocationCallbacks<'_>,
     image: *mut vk::Image,
 ) -> vk::Result {
-    record("vkCreateImage");
-    *image = vk::Image::from_raw(0xabc);
-    vk::Result::SUCCESS
+    unsafe {
+        record("vkCreateImage");
+        *image = vk::Image::from_raw(0xabc);
+        vk::Result::SUCCESS
+    }
 }
 
 unsafe extern "system" fn fake_destroy_image(_: vk::Device, _: vk::Image, _: *const vk::AllocationCallbacks<'_>) {
@@ -89,9 +101,11 @@ unsafe extern "system" fn fake_acquire(
     _: vk::Fence,
     index: *mut u32,
 ) -> vk::Result {
-    record("vkAcquireNextImageKHR");
-    *index = 2;
-    vk::Result::SUCCESS
+    unsafe {
+        record("vkAcquireNextImageKHR");
+        *index = 2;
+        vk::Result::SUCCESS
+    }
 }
 
 unsafe extern "system" fn fake_destroy_swapchain(
@@ -116,30 +130,34 @@ unsafe extern "system" fn fake_destroy_instance(_: vk::Instance, _: *const vk::A
 }
 
 unsafe extern "system" fn fake_get_instance_proc_addr(_: vk::Instance, name: *const c_char) -> vk::PFN_vkVoidFunction {
-    let address: usize = match CStr::from_ptr(name).to_bytes() {
-        b"vkCreateInstance" => fake_create_instance as *const () as usize,
-        b"vkCreateDevice" => fake_create_device as *const () as usize,
-        b"vkGetPhysicalDeviceMemoryProperties" => fake_memory_properties as *const () as usize,
-        b"vkGetPhysicalDeviceProperties" => fake_properties as *const () as usize,
-        b"vkDestroyInstance" => fake_destroy_instance as *const () as usize,
-        _ => return None,
-    };
-    Some(erase(address))
+    unsafe {
+        let address: usize = match CStr::from_ptr(name).to_bytes() {
+            b"vkCreateInstance" => fake_create_instance as *const () as usize,
+            b"vkCreateDevice" => fake_create_device as *const () as usize,
+            b"vkGetPhysicalDeviceMemoryProperties" => fake_memory_properties as *const () as usize,
+            b"vkGetPhysicalDeviceProperties" => fake_properties as *const () as usize,
+            b"vkDestroyInstance" => fake_destroy_instance as *const () as usize,
+            _ => return None,
+        };
+        Some(erase(address))
+    }
 }
 
 unsafe extern "system" fn fake_get_device_proc_addr(_: vk::Device, name: *const c_char) -> vk::PFN_vkVoidFunction {
-    let address: usize = match CStr::from_ptr(name).to_bytes() {
-        b"vkQueuePresentKHR" => fake_present as *const () as usize,
-        b"vkQueueSubmit" => fake_submit as *const () as usize,
-        b"vkCreateImage" => fake_create_image as *const () as usize,
-        b"vkDestroyImage" => fake_destroy_image as *const () as usize,
-        b"vkAcquireNextImageKHR" => fake_acquire as *const () as usize,
-        b"vkDestroySwapchainKHR" => fake_destroy_swapchain as *const () as usize,
-        b"vkDeviceWaitIdle" => fake_device_wait_idle as *const () as usize,
-        b"vkDestroyDevice" => fake_destroy_device as *const () as usize,
-        _ => return None,
-    };
-    Some(erase(address))
+    unsafe {
+        let address: usize = match CStr::from_ptr(name).to_bytes() {
+            b"vkQueuePresentKHR" => fake_present as *const () as usize,
+            b"vkQueueSubmit" => fake_submit as *const () as usize,
+            b"vkCreateImage" => fake_create_image as *const () as usize,
+            b"vkDestroyImage" => fake_destroy_image as *const () as usize,
+            b"vkAcquireNextImageKHR" => fake_acquire as *const () as usize,
+            b"vkDestroySwapchainKHR" => fake_destroy_swapchain as *const () as usize,
+            b"vkDeviceWaitIdle" => fake_device_wait_idle as *const () as usize,
+            b"vkDestroyDevice" => fake_destroy_device as *const () as usize,
+            _ => return None,
+        };
+        Some(erase(address))
+    }
 }
 
 const HOOKED: &[&str] = &[
@@ -188,18 +206,37 @@ const HOOKED: &[&str] = &[
     "vkDestroyInstance",
 ];
 
-fn name_address(name: &str) -> usize {
+fn name_address(name: &str, probing: bool) -> usize {
     let name = std::ffi::CString::new(name).unwrap();
-    intercepted(&name).map_or(0, |function| function as usize)
+    intercepted(&name, probing).map_or(0, |function| function as usize)
 }
 
 #[test]
 fn intercepted_names_are_pinned() {
     for name in HOOKED {
-        assert_ne!(name_address(name), 0, "{name} must be intercepted");
+        assert_ne!(name_address(name, true), 0, "{name} must be intercepted");
     }
     for name in ["vkAllocateMemory", "vkCreateBuffer"] {
-        assert_eq!(name_address(name), 0, "{name} is not intercepted");
+        assert_eq!(name_address(name, true), 0, "{name} is not intercepted");
+    }
+}
+
+#[test]
+fn draw_and_dispatch_are_hooked_only_when_a_capture_is_requested() {
+    for name in HOOKED.iter().filter(|name| is_probe_only(name.as_bytes())) {
+        assert_eq!(name_address(name, false), 0, "{name} must go straight to the driver");
+    }
+    for name in [
+        "vkCmdDraw",
+        "vkCmdDispatch",
+        "vkCmdBeginRendering",
+        "vkCmdDrawIndexedIndirectCountKHR",
+    ] {
+        assert!(is_probe_only(name.as_bytes()), "{name}");
+    }
+    for name in ["vkCmdBeginRenderPass", "vkCmdPipelineBarrier", "vkQueueSubmit"] {
+        assert!(!is_probe_only(name.as_bytes()), "{name}");
+        assert_ne!(name_address(name, false), 0, "{name} stays hooked");
     }
 }
 
@@ -219,15 +256,15 @@ fn find_link_matches_only_link_nodes() {
         };
         let mut chain = LayerCreateInfo::<InstanceLink> {
             s_type: LOADER_INSTANCE_CREATE_INFO,
-            p_next: &mut callback as *mut _ as *const c_void,
+            p_next: &raw mut callback as *const c_void,
             function: 0,
-            link: &mut link,
+            link: &raw mut link,
         };
-        let found = find_link::<InstanceLink>(&mut chain as *mut _ as *const Header, LOADER_INSTANCE_CREATE_INFO);
-        assert_eq!(found, &mut chain as *mut _);
-        let skipped = find_link::<InstanceLink>(&mut callback as *mut _ as *const Header, LOADER_INSTANCE_CREATE_INFO);
+        let found = find_link::<InstanceLink>(&raw mut chain as *const Header, LOADER_INSTANCE_CREATE_INFO);
+        assert_eq!(found, &raw mut chain);
+        let skipped = find_link::<InstanceLink>(&raw mut callback as *const Header, LOADER_INSTANCE_CREATE_INFO);
         assert!(skipped.is_null());
-        let other_type = find_link::<InstanceLink>(&mut chain as *mut _ as *const Header, LOADER_DEVICE_CREATE_INFO);
+        let other_type = find_link::<InstanceLink>(&raw mut chain as *const Header, LOADER_DEVICE_CREATE_INFO);
         assert!(other_type.is_null());
     }
 }
@@ -249,7 +286,7 @@ fn loader_flow_and_passthrough_trace() {
             get_physical_device_proc_addr: ptr::null(),
         };
         assert_eq!(
-            vkNegotiateLoaderLayerInterfaceVersion(&mut interface),
+            vkNegotiateLoaderLayerInterfaceVersion(&raw mut interface),
             vk::Result::SUCCESS
         );
         assert_eq!(interface.version, 2);
@@ -264,17 +301,17 @@ fn loader_flow_and_passthrough_trace() {
             s_type: LOADER_INSTANCE_CREATE_INFO,
             p_next: ptr::null(),
             function: 0,
-            link: &mut instance_link,
+            link: &raw mut instance_link,
         };
         let instance_info = vk::InstanceCreateInfo {
-            p_next: &instance_chain as *const _ as *const c_void,
+            p_next: (&raw const instance_chain).cast::<c_void>(),
             ..Default::default()
         };
         let create_instance: vk::PFN_vkCreateInstance =
             transmute(layer_gipa(vk::Instance::null(), c"vkCreateInstance".as_ptr()).unwrap());
         let mut instance = vk::Instance::null();
         assert_eq!(
-            create_instance(&instance_info, ptr::null(), &mut instance),
+            create_instance(&raw const instance_info, ptr::null(), &raw mut instance),
             vk::Result::SUCCESS
         );
 
@@ -287,10 +324,10 @@ fn loader_flow_and_passthrough_trace() {
             s_type: LOADER_DEVICE_CREATE_INFO,
             p_next: ptr::null(),
             function: 0,
-            link: &mut device_link,
+            link: &raw mut device_link,
         };
         let device_info = vk::DeviceCreateInfo {
-            p_next: &device_chain as *const _ as *const c_void,
+            p_next: (&raw const device_chain).cast::<c_void>(),
             ..Default::default()
         };
         let physical_device = vk::PhysicalDevice::from_raw(handle(INSTANCE_KEY));
@@ -298,7 +335,7 @@ fn loader_flow_and_passthrough_trace() {
             transmute(layer_gipa(instance, c"vkCreateDevice".as_ptr()).unwrap());
         let mut device = vk::Device::null();
         assert_eq!(
-            create_device(physical_device, &device_info, ptr::null(), &mut device),
+            create_device(physical_device, &raw const device_info, ptr::null(), &raw mut device),
             vk::Result::SUCCESS
         );
         assert!(std::ptr::eq(device_chain.link, &raw mut device_link) || device_chain.link.is_null());
@@ -337,7 +374,7 @@ fn loader_flow_and_passthrough_trace() {
         };
         let mut image = vk::Image::null();
         assert_eq!(
-            create_image(device, &image_info, ptr::null(), &mut image),
+            create_image(device, &raw const image_info, ptr::null(), &raw mut image),
             vk::Result::SUCCESS
         );
         assert_eq!(image.as_raw(), 0xabc);
@@ -354,7 +391,7 @@ fn loader_flow_and_passthrough_trace() {
                 5,
                 vk::Semaphore::null(),
                 vk::Fence::null(),
-                &mut index
+                &raw mut index
             ),
             vk::Result::SUCCESS
         );

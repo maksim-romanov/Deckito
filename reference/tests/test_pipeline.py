@@ -1,6 +1,10 @@
+"""Reference pipeline tests on synthetic scenes: flow accuracy, quality over averaging, HUD preservation.
+
+It does not test real recordings or the GPU mirror.
+"""
+
 import numpy as np
 import pytest
-
 from fgref.flow import estimate_flow
 from fgref.hud import static_mask
 from fgref.metrics import endpoint_error, psnr
@@ -23,8 +27,14 @@ def test_flow_handles_large_motion():
     assert endpoint_error(flow, triplet.flow, crop=CROP) < 5.0
 
 
-@pytest.mark.parametrize("spec", [SceneSpec(object_velocity=None), SceneSpec(),
-                                  SceneSpec(background_velocity=(9.0, -5.0), object_velocity=(-14.0, 9.0))])
+@pytest.mark.parametrize(
+    "spec",
+    [
+        SceneSpec(object_velocity=None),
+        SceneSpec(),
+        SceneSpec(background_velocity=(9.0, -5.0), object_velocity=(-14.0, 9.0)),
+    ],
+)
 def test_generated_frame_beats_average(spec):
     triplet = make_triplet(spec)
     generated = generate_frame(triplet.previous, triplet.current)
