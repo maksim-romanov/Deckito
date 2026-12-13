@@ -59,7 +59,6 @@ def factor_of(values: dict[str, str]) -> int:
 
 
 def auto_of(values: dict[str, str]) -> bool:
-    """Whether Auto mode is on."""
     return values.get("mode") == "present" and values.get("auto") == "true"
 
 
@@ -108,12 +107,10 @@ def set_auto(path: str, *, enabled: bool) -> None:
 
 
 def set_exact_fill(path: str, *, enabled: bool) -> None:
-    """Turns exact fill on or off."""
     write_values(path, {"exact_fill": "true" if enabled else "false"})
 
 
 def set_target(path: str, fps: int) -> None:
-    """Sets the Auto target frame rate, clamped to its range."""
     low, high = TARGET_RANGE
     write_values(path, {"target_fps": str(min(max(int(fps), low), high))})
 
@@ -152,7 +149,6 @@ def _check_value(key: str, value: str) -> None:
 
 
 def write_value(path: str, key: str, value: str) -> None:
-    """Sets one key; see `write_values`."""
     write_values(path, {key: value})
 
 

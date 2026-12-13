@@ -14,7 +14,7 @@ Goal: RDR2 at 1280x800 and 90 Hz without losing sharpness, ×3 from 30 real fram
 
 1. **Cause of the hang with an interval derived from the smoothed frame time.** The game froze twice (the presenter thread waits for the GPU). The default is now a constant 11100 µs; a watchdog in the layer writes `present stuck` if the hang returns.
 2. **The presenter must not block the game.** Move waiting for free images and generation out of the game thread: this matters for ×2 at 45 frames.
-3. **Read the Steam limit automatically** (it currently uses the wrong X display). Auto mode (`auto`, `target_fps`, `exact_fill`) is ready; stepped mode is verified in the game, exact fill is not. Postponed: moving the image wait and the copies off the game thread; first try `acquire_wait_micros = 3000`.
+3. **Read the Steam limit automatically** (it currently uses the wrong X display). Auto mode (`auto`, `target_fps`, `exact_fill`) is ready; stepped mode is verified in the game, exact fill is not. Postponed: moving the image wait and the copies off the game thread.
 4. **1-2% lost frames**: wait longer for a free image or keep more spare ones.
 5. **Seams along the borders of filled areas** when the camera turns; velocity candidates chosen by agreement between frames.
 6. Check `VK_EXT_present_timing` in gamescope for real presentation times.
@@ -25,9 +25,7 @@ Goal: RDR2 at 1280x800 and 90 Hz without losing sharpness, ×3 from 30 real fram
 |---|---|
 | Optical flow from the picture, learned correction | 2-4 dB gain over averaging, training does not generalise; the game's vectors are better |
 | Acceleration correction | 0.4-1 pixel, not worth a velocity buffer per frame |
-| ×4, ×5 | fewer real frames, worse |
+| ×4, ×5 as the usual mode | fewer real frames, worse; still available through `generated_frames` |
 | Vignette and a border at the screen edges | worse metric |
 | Depth in the pixel neighbourhood to hide a sample | no change |
 | Averaging several similar flow variants | about 1% |
-
-Early stages (Python reference, block flow, training) are described in `history/RESEARCH.md` and `history/DATASET.md`; block flow was removed from the code.

@@ -150,7 +150,7 @@ pub(crate) unsafe extern "system" fn acquire_next_image(
     }
     poll_acquire(timeout, || {
         let _guard = queue_guard();
-        // SAFETY: as above; the swapchain is externally synchronised by the guard held here.
+        // SAFETY: `function` is the driver's `acquire_next_image` for this device; the swapchain is externally synchronised by the guard held here.
         unsafe { function(device, swapchain, 0, semaphore, fence, index) }
     })
 }

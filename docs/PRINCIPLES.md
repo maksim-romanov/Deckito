@@ -38,7 +38,7 @@ When speed conflicts with readability, a measurement decides in the hot zone and
 ## 4. Engineering rules
 
 1. Code, identifiers, comments, documents, commits, logs and config keys are English only.
-2. Lint counts only go down (`.lint-baseline`, `.lint-baseline-python`). A lint at zero becomes `deny`.
+2. Lint counts only go down (`.lint-baseline` in the pre-commit hook, `.lint-baseline-python` also in CI). A lint at zero becomes `deny`.
 3. One `unsafe` operation per block, with a `// SAFETY:` comment naming the invariant.
 4. A refactor does not change behaviour: tests and the gate are green before and after.
 5. Commits are small, brief and describe what and why.
@@ -49,14 +49,14 @@ Code style, readability rules and the vocabulary: `docs/CODE_STYLE.md`, `docs/GL
 
 | Area | Choice |
 |---|---|
-| Layer | Rust 2021, Cargo workspace: `fg-layer` (Vulkan layer, `cdylib`), `fg-gpu` (compute passes), `fg-bench` (offline bench) |
+| Layer | Rust 2021, Cargo workspace: `fg-layer` (Vulkan layer, `cdylib`), `fg-core` (logic without Vulkan calls), `fg-gpu` (compute passes), `fg-bench` (offline bench) |
 | Graphics API | Vulkan through `ash` 0.38; implicit layer loaded by the loader into the game process |
 | Shaders | GLSL compute (`crates/fg-gpu/shaders/*.comp`) compiled to checked-in SPIR-V |
 | Target | `x86_64-unknown-linux-gnu`, glibc 2.31, built with `cargo zigbuild` |
 | Games | Windows games under Proton (DXVK, VKD3D-Proton) and native Vulkan |
 | Offline tools | Python 3.12+, `uv`, `ruff` (all rules), `ty`; `reference/` (`fgref`), `quality/`, `tools/` |
 | Deck UI | Decky Loader plugin (`decky-plugin/`, TypeScript, Python backend) |
-| CI | fmt, `clippy -D warnings`, tests, shader check, lint ratchets |
+| CI | fmt, `clippy -D warnings`, tests, shader check, docs check, shellcheck, Python (format, `ty`, ratchet, tests), plugin and site checks |
 
 ## 6. Target hardware
 

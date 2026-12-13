@@ -16,7 +16,7 @@ pub(crate) unsafe fn swapchain_images(tools: &Tools, swapchain: vk::SwapchainKHR
     // SAFETY: `get_images` is the loader's `vkGetSwapchainImagesKHR` for `tools.device`; `count` is a live local.
     let _ = unsafe { get_images(tools.device.handle(), swapchain, &raw mut count, std::ptr::null_mut()) };
     let mut images = vec![vk::Image::null(); count as usize];
-    // SAFETY: as above; `images` has room for the `count` handles the first call reported.
+    // SAFETY: `get_images` is the loader's `vkGetSwapchainImagesKHR` for `tools.device`; `images` has room for the `count` handles the first call reported.
     let _ = unsafe { get_images(tools.device.handle(), swapchain, &raw mut count, images.as_mut_ptr()) };
     images.truncate(count as usize);
     Ok(images)
@@ -32,7 +32,7 @@ pub(crate) unsafe fn swapchain_extent(
     if swapchain_count == 0 {
         return None;
     }
-    // SAFETY: as above.
+    // SAFETY: `info` is the caller's valid present info, read above with `swapchain_count` non-zero.
     let handles = unsafe { (*info).p_swapchains };
     // SAFETY: `swapchain_count` is non-zero, so `handles` points to at least one handle.
     let first = unsafe { *handles };
@@ -205,9 +205,9 @@ impl RecordMemory {
     pub unsafe fn destroy(self, device: &ash::Device) {
         // SAFETY: `self` owns the mapping, buffer and memory, created on `device`; consuming `self` ends their use.
         unsafe { device.unmap_memory(self.memory) };
-        // SAFETY: as above; the caller guarantees no GPU work still uses the buffer.
+        // SAFETY: `self` owns the buffer, created on `device`; the caller guarantees no GPU work still uses it.
         unsafe { device.destroy_buffer(self.buffer, None) };
-        // SAFETY: as above; the memory is unmapped and the buffer destroyed.
+        // SAFETY: `self` owns the memory, created on `device`; it is unmapped and its buffer destroyed.
         unsafe { device.free_memory(self.memory, None) };
     }
 }

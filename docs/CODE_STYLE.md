@@ -7,13 +7,15 @@ Part A is enforced by tools. Part B is checked by the reviewer (`rust-reviewer`)
 | Rule | Enforced by |
 |---|---|
 | Formatting | `cargo fmt`, `ruff format` (hook on every edit) |
-| Warnings fail the build | `clippy -D warnings` in CI and in the pre-commit hook |
-| Lint counts only go down; a lint at zero becomes `deny` | `.lint-baseline`, `.lint-baseline-python`, `[workspace.lints]` |
+| Warnings fail the build | `clippy -D warnings` in CI and in the opt-in pre-commit hook (`git config core.hooksPath .githooks`) |
+| Lint counts only go down; a lint at zero becomes `deny` | `.lint-baseline` (pre-commit hook), `.lint-baseline-python` (CI too), `[workspace.lints]` |
 | One `unsafe` operation per block, with `// SAFETY:` | `multiple_unsafe_ops_per_block`, `undocumented_unsafe_blocks` |
-| Function at most 100 lines, nesting at most 6, at most 7 parameters, at most 3 bools | `too_many_lines`, `excessive_nesting`, `too_many_arguments`, `fn_params_excessive_bools` |
-| No `unwrap` outside tests, no `dbg!`, `todo!`, `unimplemented!` | `unwrap_used`, `dbg_macro`, `todo`, `unimplemented` |
-| Explicit numeric casts, lossless ones through `From` | `cast_*` lints |
-| English only, no AI attribution in commits | review, commit hook |
+| Function at most 100 lines | `too_many_lines` (ratcheted: some functions still exceed it) |
+| At most 7 parameters, at most 3 bools | `too_many_arguments`, `fn_params_excessive_bools` (denied) |
+| No `dbg!`, `todo!`, `unimplemented!` | `dbg_macro`, `todo`, `unimplemented` (denied) |
+| No `unwrap` outside tests | `unwrap_used` (ratcheted: a few remain) |
+| Explicit numeric casts, lossless ones through `From` | `cast_lossless` (denied), other `cast_*` lints (ratcheted) |
+| English only, no AI attribution in commits | review; no tool checks it |
 
 The 100-line limit is a ceiling, not a target. Split by meaning (see B1), never to satisfy the counter.
 
@@ -27,7 +29,7 @@ The 100-line limit is a ceiling, not a target. Split by meaning (see B1), never 
 6. **Flat control flow.** Early return, `?` and `let ... else` instead of nesting. Control flow is not hidden inside a callee: the caller decides.
 7. **Types carry meaning.** An enum instead of several booleans or a magic integer, a newtype or `Duration` instead of a bare number with a unit. A call site never has a bare `true` or `false` argument.
 8. **Constants are named.** A literal with a unit or a reason becomes a `const` with the unit in the name (`_micros`, `_bytes`) and a one-line reason if it was tuned.
-9. **Comments state a hidden constraint or an invariant**, never what the code says. Every public item documents its contract: errors, panics, safety.
+9. **Code reads without comments.** Rename, extract or use a type before commenting; a comment states a hidden constraint or an invariant, one line, never what the code says (`.claude/rules/comments.md`). A public item documents a contract only where the signature cannot: errors, panics, safety.
 10. **Iterators and loops: the one that reads shorter and plainer.** A chain longer than about four adapters becomes a loop or named steps. On the hot path the measured result decides.
 11. **Consistency.** One way of doing the same thing: error style, ordering of items in a file, naming of tests (a test name is a sentence stating the behaviour).
 12. **No cleverness.** A macro, generic or trait is introduced only when plain code is clearly worse. No speculative generality, no parameter nobody passes.
@@ -36,17 +38,17 @@ The 100-line limit is a ceiling, not a target. Split by meaning (see B1), never 
 
 ## C. Performance and readability
 
-Two zones. A module in the hot zone says so in its `//!` comment.
+Two zones, fixed by the list below.
 
 | Zone | Code |
 |---|---|
-| Hot | the game's render thread and what it calls: `present.rs`, `copy_stage.rs`, `generate_stage.rs`, `generate.rs`, `schedule.rs`, `pacing.rs`, `fill.rs`, `even.rs`, `tracking.rs`, `registry.rs`, `sync.rs`, `store.rs`, `roles.rs`, `timing.rs`; the presenter thread (`presenter.rs`); `crates/fg-gpu` and its shaders |
+| Hot | the game's render thread and what it calls (in `crates/fg-layer/src` and `crates/fg-core/src`): `present.rs`, `copy_stage.rs`, `generate_stage.rs`, `generate.rs`, `schedule.rs`, `pacing.rs`, `fill.rs`, `even.rs`, `tracking.rs`, `registry.rs`, `sync.rs`, `store.rs`, `roles.rs`, `timing.rs`; the presenter thread (`presenter.rs`); `crates/fg-gpu` and its shaders |
 | Cold | configuration, start-up, logging, recording and dumps, telemetry outside the hook, `fg-bench`, tests, all Python and tools |
 
 Rules:
 
 1. Cold zone: readability wins. No micro-optimisation.
-2. Hot zone: write the readable form first. Replace it with a faster form only with a measurement, and put the numbers before and after in the commit or in `docs/DECISIONS.md`.
+2. Hot zone: write the readable form first. Replace it with a faster form only with a measurement, and put the numbers before and after in the commit or in `docs/decisions/`.
 3. Code that fits its budget (about 1 ms of layer work per real frame, lock waits within the measured values) is not optimised further at the cost of readability.
 4. A hard-to-read fast form is isolated in a small named function with a comment giving the reason and the measured gain, and a test pins its behaviour; the plain version stays as the reference in the test when feasible.
 5. Optimisation never weakens safety or stability: `SAFETY` comments, no panic across the Vulkan boundary and priority 1 of the principles come first.

@@ -188,7 +188,7 @@ unsafe fn submit_and_wait(context: &Context, record: impl FnOnce(vk::CommandBuff
     let submit = vk::SubmitInfo::default().command_buffers(&buffers);
     // SAFETY: the bench is single-threaded, so nothing else uses `context.queue`; the buffer is fully recorded.
     unsafe { device.queue_submit(context.queue, &[submit], vk::Fence::null()) }.map_err(describe)?;
-    // SAFETY: as above, `context.queue` is used by this thread only.
+    // SAFETY: the bench is single-threaded, so `context.queue` is used by this thread only.
     unsafe { device.queue_wait_idle(context.queue) }.map_err(describe)?;
     // SAFETY: the queue is idle, so the command buffer is no longer pending.
     unsafe { device.free_command_buffers(context.pool, &buffers) };
@@ -280,7 +280,7 @@ unsafe fn upload(context: &Context, texture: &Texture, extent: vk::Extent2D, pat
     unsafe { submit_and_wait(context, record) }?;
     // SAFETY: `submit_and_wait` returned after the queue went idle, so the GPU no longer reads `buffer`.
     unsafe { context.device.destroy_buffer(buffer, None) };
-    // SAFETY: as above; `memory` is unmapped and its buffer destroyed.
+    // SAFETY: `memory` was allocated on this device, is unmapped, and its buffer is destroyed.
     unsafe { context.device.free_memory(memory, None) };
     Ok(())
 }
@@ -291,7 +291,7 @@ unsafe fn create_context() -> Result<(ash::Instance, Context, String), String> {
         Ok(entry) => entry,
         Err(_) => {
             let path = std::env::var("FG_VULKAN_LIB").unwrap_or_else(|_| "/opt/homebrew/lib/libvulkan.dylib".into());
-            // SAFETY: as above; loading a Vulkan loader library runs its initialisers, which the bench accepts.
+            // SAFETY: the loaded library is leaked below (`forget`), so it outlives every Vulkan handle made from it; loading it runs its initialisers, which the bench accepts.
             unsafe { ash::Entry::load_from(&path) }.map_err(|error| format!("cannot load Vulkan ({path}): {error}"))?
         }
     };
@@ -413,19 +413,19 @@ fn run() -> Result<(), String> {
     let sampled = vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST;
     // SAFETY: `context` holds the live device made above; the textures are destroyed before it.
     let previous = unsafe { create_texture(&context, vk::Format::B10G11R11_UFLOAT_PACK32, extent, sampled) }?;
-    // SAFETY: as for `previous`.
+    // SAFETY: `context` holds the live device made above; the texture is destroyed before it.
     let current = unsafe { create_texture(&context, vk::Format::B10G11R11_UFLOAT_PACK32, extent, sampled) }?;
-    // SAFETY: as for `previous`.
+    // SAFETY: `context` holds the live device made above; the texture is destroyed before it.
     let velocity = unsafe { create_texture(&context, vk::Format::R16G16_SFLOAT, extent, sampled) }?;
-    // SAFETY: as for `previous`.
+    // SAFETY: `context` holds the live device made above; the texture is destroyed before it.
     let presented = unsafe { create_texture(&context, vk::Format::B8G8R8A8_UNORM, extent, sampled) }?;
-    // SAFETY: as for `previous`.
+    // SAFETY: `context` holds the live device made above; the texture is destroyed before it.
     let depth_previous = unsafe { create_texture(&context, vk::Format::R32_SFLOAT, extent, sampled) }?;
-    // SAFETY: as for `previous`.
+    // SAFETY: `context` holds the live device made above; the texture is destroyed before it.
     let depth_current = unsafe { create_texture(&context, vk::Format::R32_SFLOAT, extent, sampled) }?;
     let mut outputs = Vec::new();
     for _ in 0..ts.len() {
-        // SAFETY: as for `previous`.
+        // SAFETY: `context` holds the live device made above; the texture is destroyed before it.
         let output = unsafe {
             create_texture(
                 &context,
@@ -438,15 +438,15 @@ fn run() -> Result<(), String> {
     }
     // SAFETY: the texture was created on `context`'s device above, and the queue is used by this thread only.
     unsafe { upload(&context, &previous, extent, arguments.text("previous")?) }?;
-    // SAFETY: as for `previous` upload.
+    // SAFETY: the texture was created on `context`'s device above, and the queue is used by this thread only.
     unsafe { upload(&context, &current, extent, arguments.text("current")?) }?;
-    // SAFETY: as for `previous` upload.
+    // SAFETY: the texture was created on `context`'s device above, and the queue is used by this thread only.
     unsafe { upload(&context, &velocity, extent, arguments.text("velocity")?) }?;
-    // SAFETY: as for `previous` upload.
+    // SAFETY: the texture was created on `context`'s device above, and the queue is used by this thread only.
     unsafe { upload(&context, &presented, extent, arguments.text("presented")?) }?;
-    // SAFETY: as for `previous` upload.
+    // SAFETY: the texture was created on `context`'s device above, and the queue is used by this thread only.
     unsafe { upload(&context, &depth_previous, extent, arguments.text("depth-previous")?) }?;
-    // SAFETY: as for `previous` upload.
+    // SAFETY: the texture was created on `context`'s device above, and the queue is used by this thread only.
     unsafe { upload(&context, &depth_current, extent, arguments.text("depth-current")?) }?;
 
     // SAFETY: `device` and `context.memory` belong together, and `extent` and the slot count match the textures above.

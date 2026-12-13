@@ -327,7 +327,7 @@ impl Lane {
             .command_buffer_count(1);
         // SAFETY: `self.pool` was just created on `device`; `buffer_info` is a local valid for the call.
         self.command_buffer = unsafe { device.allocate_command_buffers(&buffer_info) }.map_err(describe)?[0];
-        // SAFETY: as above, `self.pool` is live and externally synchronised by `&mut self`.
+        // SAFETY: `self.pool` is live and externally synchronised by `&mut self`; `buffer_info` is a local valid for the call.
         self.blit_buffer = unsafe { device.allocate_command_buffers(&buffer_info) }.map_err(describe)?[0];
         // SAFETY: `device` is live; the default fence info is valid.
         self.blit_fence = unsafe { device.create_fence(&vk::FenceCreateInfo::default(), None) }.map_err(describe)?;

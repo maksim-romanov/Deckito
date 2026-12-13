@@ -7,7 +7,7 @@ use std::fs::File;
 use std::io::Write;
 use std::path::Path;
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::mpsc::{sync_channel, SyncSender, TrySendError};
+use std::sync::mpsc::{sync_channel, SyncSender};
 use std::sync::OnceLock;
 
 use fg_core::config::Logging;
@@ -112,9 +112,7 @@ pub(crate) fn append(path: String, text: &str) {
     }
     match sender() {
         Some(sender) => {
-            if let Err(TrySendError::Disconnected(_)) = sender.try_send((path, Text::Ready(text.to_string()))) {
-                // The worker is gone; nothing more can be logged.
-            }
+            let _ = sender.try_send((path, Text::Ready(text.to_string())));
         }
         None => {
             if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {

@@ -11,6 +11,6 @@ Check, in order:
 2. Testability: logic that needs a fake clock, backend or DOM is injected; every new logic file has a test beside it.
 3. Types: no `any`, `!`, or `as` used to silence an error; unions or enums instead of boolean pairs and magic strings; optional fields typed for `exactOptionalPropertyTypes`.
 4. React: values derived during render, not in effects; effects clean up; `useSyncExternalStore` snapshots are stable; no `memo`/`useCallback` without a measured reason.
-5. Shape: functions near the complexity limit, dead exports, narrative comments, abbreviated names, barrel files.
+5. Shape: functions near the complexity limit, dead exports, comments that restate code or could be replaced by a rename or extraction, abbreviated names, barrel files.
 
 Report findings as `file:line — problem — fix`, most severe first. Say "no findings" when there are none.

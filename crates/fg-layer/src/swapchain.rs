@@ -45,22 +45,22 @@ pub(crate) unsafe extern "system" fn create_swapchain(
     if result != vk::Result::SUCCESS && extended && factor.minimum_extra_images() < extra_images {
         widened.min_image_count -= extra_images - factor.minimum_extra_images();
         extra_images = factor.minimum_extra_images();
-        // SAFETY: as for the first `create` call.
+        // SAFETY: `create` is the driver's `create_swapchain` for this device; `widened` outlives the call and `swapchain` is the caller's valid out-pointer.
         result = unsafe { create(device, &raw const widened, allocator, swapchain) };
     }
     if result != vk::Result::SUCCESS && extended {
         widened.min_image_count -= extra_images;
-        // SAFETY: `info` is the caller's valid pointer, read as above.
+        // SAFETY: `info` is the caller's valid pointer for this call.
         let original_usage = unsafe { (*info).image_usage };
         widened.image_usage = original_usage | vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_SRC;
         extended = false;
-        // SAFETY: as for the first `create` call.
+        // SAFETY: `create` is the driver's `create_swapchain` for this device; `widened` outlives the call and `swapchain` is the caller's valid out-pointer.
         result = unsafe { create(device, &raw const widened, allocator, swapchain) };
     }
     if result != vk::Result::SUCCESS && mode != config::Mode::Off {
-        // SAFETY: `info` is the caller's valid pointer, read as above.
+        // SAFETY: `info` is the caller's valid pointer for this call.
         widened = unsafe { *info };
-        // SAFETY: as for the first `create` call.
+        // SAFETY: `create` is the driver's `create_swapchain` for this device; `widened` outlives the call and `swapchain` is the caller's valid out-pointer.
         result = unsafe { create(device, &raw const widened, allocator, swapchain) };
     }
     let info = &widened;

@@ -5,7 +5,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Version
 ## [0.1.1]
 
 ### Added
-- Up to four generated frames between real ones (×4), and burst recording for quality checks.
+- Up to four generated frames between real ones (up to ×5), and burst recording for quality checks.
 - The plugin shows its version in the panel title.
 
 ### Changed

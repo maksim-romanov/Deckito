@@ -10,7 +10,7 @@ The script downloads the [latest release](https://github.com/maksim-romanov/Deck
 
 | Variable or argument | Effect |
 |---|---|
-| `VERSION=v0.1.0 curl … \| bash` | install that release |
+| `… \| VERSION=v0.1.0 bash` | install that release |
 | `… \| bash -s -- --layer-only` | skip the plugin |
 | `… \| bash -s -- --with-plugin` | force the plugin |
 
@@ -28,9 +28,11 @@ DISABLE_GAMESCOPE_WSI=1 DECKFG_ENABLE=1 %command%
 
 ## Uninstall and logs
 
+The scripts are in the release archive. Download `deckito-linux-x86_64.tar.gz` from the [release page](https://github.com/maksim-romanov/Deckito-LFG/releases/latest), extract it, and run from the extracted folder:
+
 ```sh
-./uninstall.sh [--purge]
-./collect-logs.sh        # writes ~/deckito-report.tar.gz (home path and user name redacted), check it before sharing
+./uninstall.sh [--purge]   # --purge also removes profiles and diagnostics
+./collect-logs.sh          # writes ~/deckito-report.tar.gz (home path and user name redacted), check it before sharing
 ```
 
 `DECKFG_DISABLE=1` switches the layer off for one run. Logs are in `~/.local/state/deck-framegen/logs/<pid>/layer.log`.

@@ -147,7 +147,7 @@ pub(crate) unsafe extern "system" fn create_instance(
     let link = unsafe { (*link_info).link };
     // SAFETY: `link` is the loader's layer-chain node, valid for the duration of this call.
     let next_get_instance_proc_addr = unsafe { (*link).get_instance_proc_addr };
-    // SAFETY: as above; advancing the loader's chain to the next layer is the protocol for layers.
+    // SAFETY: `link` is the loader's layer-chain node, valid for this call; reading `next` advances to the next layer, as the layer protocol requires.
     let next_link = unsafe { (*link).next };
     // SAFETY: `link_info` is non-null and only this thread touches the loader's create info.
     unsafe { (*link_info).link = next_link };
@@ -194,9 +194,9 @@ pub(crate) unsafe extern "system" fn create_device(
     let next_get_instance_proc_addr = unsafe { (*link).get_instance_proc_addr };
     let next_library = library_of(next_get_instance_proc_addr as usize);
     lock().append("layer.log", &format!("next layer below (device): {next_library}\n"));
-    // SAFETY: as above, `link` is still the loader's valid chain node.
+    // SAFETY: `link` is the loader's layer-chain node, still valid for this call.
     let gdpa = unsafe { (*link).get_device_proc_addr };
-    // SAFETY: as above; advancing the loader's chain to the next layer is the protocol for layers.
+    // SAFETY: `link` is the loader's layer-chain node, valid for this call; reading `next` advances to the next layer, as the layer protocol requires.
     let next_link = unsafe { (*link).next };
     // SAFETY: `link_info` is non-null and only this thread touches the loader's create info.
     unsafe { (*link_info).link = next_link };
@@ -293,7 +293,7 @@ pub(crate) unsafe extern "system" fn create_device(
         unsafe { function(physical_device, &raw mut memory) };
     }
     let mut properties = vk::PhysicalDeviceProperties::default();
-    // SAFETY: as above, the entry point comes from the next layer for a NUL-terminated name.
+    // SAFETY: `next_get_instance_proc_addr` is the next layer's entry point and the name is NUL-terminated.
     let properties_function =
         unsafe { next_get_instance_proc_addr(instance, c"vkGetPhysicalDeviceProperties".as_ptr()) };
     if let Some(function) = properties_function {

@@ -1,17 +1,21 @@
 # Development
 
+Prerequisites: Rust (the toolchain in `rust-toolchain.toml`), [uv](https://docs.astral.sh/uv/) for Python, pnpm for `site/` and `decky-plugin/`. A release build also needs `cargo-zigbuild`, `zig`, the `x86_64-unknown-linux-gnu` target, `zip` and GNU tar.
+
+## Check a change
+
 ```sh
 cargo test --workspace
 scripts/lint.sh               # rustfmt, clippy, ruff, Biome; --fix rewrites the files
-quality/gate.sh                # the generator's output must match the golden hash
-scripts/build-release.sh       # needs cargo-zigbuild, zig, pnpm, zip
+quality/gate.sh               # the generator's output must match the golden hash
+python3 scripts/check_docs.py # links and file names in the Markdown files
 ```
 
-Recording frames on the Deck (RDR2 running with Deckito, profile with `recorder = true`, `logging = full`): `tools/deck/record-burst.sh <name> [frames]` arms the burst recorder (`~/.config/deck-framegen/dump_burst`, `now:<frames>` or `<first_frame>:<frames>`), waits for `record-summary` in `layer.log` and copies the files to `data/diag/<name>`. The burst is capped by the ring size (`DECKFG_RECORD_SLOTS`, default 24 slots of about 16 MB). It is also capped by the dump budget (`DUMP_BYTES_LIMIT`, 1 GB per game run): a burst that no longer fits is shortened or refused, and `layer.log` says so. `record-burst.sh` checks every copied file by SHA-256 and removes the raw files on the Deck only when all match; `tools/deck/fetch-dumps.sh <pid> <name> [--delete]` does the same for sessions already on the Deck. The summary reports frame time before and during the burst; the recorder is fine when p50 stays within 2% and p99 within 10%. The FPS strip is hidden during a burst.
+`quality/gate.sh` needs `cargo build --release -p fg-bench` and local dumps in `data/`; recordings are never committed. How to make them: [DIAGNOSTICS.md](DIAGNOSTICS.md). Benchmarks: [quality/README.md](../quality/README.md). The CPU reference is checked with `uv sync && uv run pytest`.
 
-Logs live in `~/.local/state/deck-framegen/logs/<pid>/` (`layer.log`, `counters.log`, `fill-trace.bin`, a 16-byte record per real frame that `tools/trace2csv.py` turns into a table, dumps). At game start the layer keeps the 10 newest directories, 50 MB of logs and 1 GB of dumps, and removes the rest (`logs/.no-prune` turns that off; `logs/prune-plan.txt` lists what would go). A directory holding a `.keep` file is never removed. `images.log` lists only the first image of each distinct shape. `tools/deck/pack-logs.sh [--apply]` gzips the text logs and frame dumps of closed sessions except the newest (dry run without `--apply`; refuses while the game runs; read them with `zcat`/`tar xzf`). Writing stops below 5 GB free on the disk; a log file stops at 100 MB (`fill-trace.bin` at 8 MB).
+## Change a shader
 
-Shaders live in `crates/fg-gpu/shaders`; rebuild SPIR-V with `glslangValidator -V`. The CPU reference is checked with `uv sync && uv run pytest`. Benchmarks: [quality/README.md](../quality/README.md).
+Shaders live in `crates/fg-gpu/shaders`. Rebuild the SPIR-V with `glslangValidator -V` (`crates/fg-gpu/shaders/build.sh`) and commit it; CI fails when the committed SPIR-V is stale. A deliberate change of the generator's output updates `quality/golden.sha256` in its own commit.
 
 ## Release
 
@@ -21,7 +25,9 @@ Set the new version in `Cargo.toml`, merge, then push a matching tag:
 git tag v<version> && git push origin v<version>
 ```
 
-The `release` workflow builds the archive, the Decky plugin zip and `install.sh` (from `scripts/get-deckito.sh`), attests them and publishes a GitHub Release. It fails when the tag and the crate version differ. Pushes to `main` that touch the build run the same build without publishing.
+The `release` workflow builds the archive, the Decky plugin zip and `install.sh` (from `scripts/get-deckito.sh`), attests the archive and the plugin zip (tags only) and publishes a GitHub Release. It fails when the tag and the crate version differ. Pushes to `main` that touch `crates/`, `decky-plugin/`, `deploy/`, `scripts/`, `Cargo.*` or the toolchain run the same build without publishing.
+
+A local build: `scripts/build-release.sh`.
 
 ## Landing page
 
@@ -30,7 +36,7 @@ cd site && pnpm install && pnpm dev     # http://localhost:4321/Deckito-LFG/
 pnpm lint && pnpm check && pnpm test && pnpm build && pnpm verify && pnpm budget
 ```
 
-A scene is a folder in `site/src/scenes/<name>/`, built from recorded dumps (never published):
+A scene is a folder in `site/src/scenes/<name>/`, built from recorded dumps:
 
 ```sh
 uv run python scripts/make_scene.py --dumps data/diag/163060 --first 210040 --count 31 --name run --order 1 --title "On foot"
@@ -50,5 +56,3 @@ Needs numpy and Pillow with AVIF and WebP support. Re-render it only when the pi
 ## Deck tools
 
 `tools/deck/` has helper scripts that run against a Deck over `ssh deck` (screenshots, input, flip and rate measurements, game restart).
-
-The overlay shows `REAL` (frames the game presents) and `SHOWN` (frames the layer presents) over the last second, each with a `LOW` line: the rate of the slowest 1% of frames in the last ten seconds. It refreshes every 250 ms; `--` means no frames yet.

@@ -42,6 +42,4 @@ class Triplet:
 class FrameSource(Protocol):
     """Anything that can return the real frame with a given index."""
 
-    def frame(self, frame_index: int) -> Frame:
-        """Returns the real frame `frame_index`."""
-        ...
+    def frame(self, frame_index: int) -> Frame: ...

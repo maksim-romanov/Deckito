@@ -727,13 +727,13 @@ impl FrameGen {
         for slot in self.slots.drain(..) {
             // SAFETY: the slot's objects were created from `device` and no recorded work still uses them (caller contract).
             unsafe { device.destroy_image_view(slot.resolved_view, None) };
-            // SAFETY: as above; the view is destroyed before its image.
+            // SAFETY: the image was created from `device` and no recorded work uses it (caller contract); its view is already destroyed.
             unsafe { device.destroy_image(slot.resolved_image, None) };
-            // SAFETY: as above; the image is destroyed before its memory.
+            // SAFETY: the memory was allocated from `device` and no recorded work uses it (caller contract); its image is already destroyed.
             unsafe { device.free_memory(slot.resolved_memory, None) };
-            // SAFETY: as above.
+            // SAFETY: the buffer was created from `device` and no recorded work uses it (caller contract).
             unsafe { device.destroy_buffer(slot.key_buffer, None) };
-            // SAFETY: as above; the buffer is destroyed before its memory.
+            // SAFETY: the memory was allocated from `device` and no recorded work uses it (caller contract); its buffer is already destroyed.
             unsafe { device.free_memory(slot.key_memory, None) };
         }
         // SAFETY: the pool's sets are no longer in use (caller contract).

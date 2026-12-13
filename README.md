@@ -33,9 +33,9 @@ See the result and every step of the algorithm in the [live demo](https://maksim
 
 - **How it generates.** Compute shaders on the GPU. They take the depth and motion vectors the game already renders, move each pixel along its motion vector (nearest surface wins), fill the holes and fall back to the real picture where unsure. No neural network, no upscaler, native Steam Deck resolution.
 - **Cost.** About 1.9 ms of GPU time per generated frame on the Deck OLED (3.7 ms for two). Details: [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
-- **Modes.** Auto holds a target fps up to the screen refresh rate (60 or 90 Hz) by choosing no generation, ×2 or ×3; fixed ×2, ×3 or up to ×4.
+- **Modes.** Auto holds a target fps up to the screen refresh rate (60 or 90 Hz) by choosing no generation, ×2 or ×3; fixed ×2, ×3, or up to ×5 by `generated_frames` in the profile.
 - **Which games.** Vulkan and DX12 games that support FSR or DLSS, since those render the depth and motion vectors Deckito reads. DX12 runs through VKD3D-Proton, which ships inside Proton (tested Proton: GE-Proton 11). Only the Vulkan path of RDR2 is verified. Other games may need changes to the buffer search.
-- **Decky Loader plugin.** Per-game on/off, target fps, live frame timings.
+- **Decky Loader plugin.** Per-game on/off, Auto with a target fps, manual ×2 and ×3. Frame rates are shown by the overlay.
 
 Principles (speed, weak hardware, few artifacts): [docs/PRINCIPLES.md](docs/PRINCIPLES.md).
 

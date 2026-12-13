@@ -6,9 +6,9 @@ Targets and measurements on the Deck (RDR2, city, 90 Hz, ×3, 2026-12-10).
 |---|---|---|
 | GPU for a pair of generated frames | at most 4 ms at 1280x800 (measured 3.7 ms) | Vulkan timestamp queries around each pass |
 | CPU per frame in the layer | under 0.4 ms (measured 0.33 ms) | timing of the present hook |
-| Allocations on the hot path | 0 | checked in tests |
+| Allocations on the hot path | 0 | review; no automatic check yet |
 | Memory on top of the game | under 100 MB | `/proc/<pid>/smaps`, Vulkan memory budget |
-| Threads | 1 helper, low priority | thread list |
+| Threads | few helper threads (presenter, spare pool, watchdog, logger), low priority | thread list |
 | Power | no more than MAKO at the same FPS | amdgpu `hwmon` (power), to be checked on the Deck |
 | Quality | no worse than MAKO on the same clips | PSNR, SSIM, LPIPS, HUD area separately |
 

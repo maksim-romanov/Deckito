@@ -14,7 +14,7 @@ paths:
 - Full-word names (`frame`, `motion_vectors`, `parser`), not `img`, `arr`, `mv`, `fn`, `ap`, `p`, `m`. Only these stay short: loop indices `i j k n`, image coordinates `x y t dx dy xs ys x0 y0 w h`, and `_`. Constants are module-level `UPPER_CASE`; no magic numbers in comparisons.
 - Files: `snake_case.py` (importable, no hyphens), stubs `.pyi`; a file has the executable bit exactly when it has a shebang. Test files `test_*.py`.
 - Python is the cold zone (`docs/CODE_STYLE.md`, part C): readability wins; no micro-optimisation. Vocabulary from `docs/GLOSSARY.md` (`triplet`, `real frame`, `generated frame`).
-- Every module starts with a docstring (purpose, and what it does not do); public functions state their contract (errors, units) once they need more than their name. A function has at most 7 parameters: beyond that, a frozen keyword-only dataclass. Booleans are keyword-only and passed by keyword.
+- Docstrings follow `.claude/rules/comments.md`: none that restate the name; a contract (errors, units) only when the name cannot carry it. A function has at most 7 parameters: beyond that, a frozen keyword-only dataclass. Booleans are keyword-only and passed by keyword.
 - Exceptions: raise a specific type with the message in a variable or a custom class; never `except Exception` without re-raise.
 - `# noqa` / `# type: ignore` only with a rule code and a reason; never to silence a rule that the fix would satisfy.
 - Checks: `uv run ruff check .`, `uv run ruff format .`, `uv run ty check`, `uv run pytest`, `bash .claude/hooks/python-ratchet.sh` (counts may only go down). Modules import each other as `from fgquality import metrics`; no `sys.path` edits.

@@ -19,8 +19,8 @@ uv run fg-tsweep --pairs 2 --json out.json
 # Halo benchmark for frame generators
 
 Files: `evaluate.py` (CLI + `evaluate()` API), `domain.py`, `dumps.py`, `imaging.py`, `metrics.py`, `bench.py` (types, dump loading, array math, ground truth and metrics, fg-bench runner), `generators.py` (numpy port of
-the production shaders + degraded variants), `pairs.py`/`pairs.json` (20 triples), `proxy_check.py` (bias study),
-`crops.py` (side-by-side crops). Runtime: about 15-30 s per generator for 20 pairs (8 processes).
+the production shaders + degraded variants), `pairs.py`/`pairs.json` (20 triples),
+`crops.py` (side-by-side crops), `quad.py` (ground truth for frames at t = 1/3 and 2/3), `character.py` (edge and ghost metrics at those moments), `wires.py` (thin-line artifacts), `tsweep.py` (temporal coherence across t without ground truth). Runtime: about 15-30 s per generator for 20 pairs (8 processes).
 
 ## Usage
 ```
@@ -44,7 +44,7 @@ surface (3x3 neighbourhood, depth must agree within 10%; else 2*V). HUD pixels (
 Pairs: 3 scenes, consecutive blocks (turn 8393-98, ride 187487-92, run 210040-47), chosen where frame P sits at t~0.5
 (median |V_P| / (|V_P|+|V_P+1|) in 0.42-0.58) and motion is moderate.
 
-Bias study (`proxy_check.py`, numbers in `work/proxy.json`), what I found:
+Bias of the ground truth, findings:
 * Game velocity is accurate: warping P-1 to P with V_P leaves MAE 0.018 (run) / 0.045 (turn) overall.
 * Naive 2*V proxy (the old one) is a poor total flow: warping P-1 onto P+1 leaves MAE 0.059 (run) vs 0.027 composed;
   turn 0.088 vs 0.080, ride 0.110 vs 0.081. Composed is valid on 75-99% of pixels, rest falls back to 2*V.

@@ -1,0 +1,8 @@
+schema: spec-driven
+
+context: |
+  Deckito LFG: a Vulkan layer (Rust, unsafe FFI) that generates frames for the Steam Deck.
+  Read AGENTS.md first; principles in docs/PRINCIPLES.md, terms in docs/GLOSSARY.md.
+  The game's render thread is never blocked and never allocates for the layer.
+  A change that alters behaviour, settings or structure updates its docs in the same change.
+skillsScope: project

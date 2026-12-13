@@ -1,8 +1,4 @@
 # rule current-count; a count may only go down (see .claude/hooks/python-ratchet.sh)
-ruff:D101 8
-ruff:D102 2
-ruff:D103 31
-ruff:D104 1
 ruff:PLC0415 2
 ruff:PLR0915 1
 ruff:S603 1
