@@ -23,8 +23,10 @@ One file per decision: what was chosen, why, and what would make us revisit it. 
 | [0017](0017-run-x3-from-30-real-frames.md) | Run x3 from 30 real frames | Accepted |
 | [0018](0018-space-presents-at-least-11-1-ms.md) | Space presents at least 11.1 ms apart | Accepted |
 | [0019](0019-reject-samples-with-depth-mismatch.md) | Reject samples from a different surface | Accepted |
-| [0020](0020-show-real-frame-in-minimap.md) | Show the real frame inside the minimap | Accepted |
+| [0020](0020-show-real-frame-in-minimap.md) | Show the real frame inside the minimap | Superseded |
 | [0021](0021-record-frames-as-preallocated-burst.md) | Record frames as a burst into a preallocated ring | Accepted |
 | [0022](0022-generate-on-two-lanes.md) | Generate on two lanes | Accepted |
 | [0023](0023-allow-up-to-four-generated-frames.md) | Allow up to four generated frames in one gap | Accepted |
 | [0024](0024-fill-spare-images-from-a-pool.md) | Fill spare swapchain images from a pool | Accepted |
+| [0025](0025-compose-hud-with-estimated-transparency.md) | Compose the HUD with an estimated transparency | Accepted |
+| [0026](0026-compare-taps-after-brightness-matching.md) | Compare the two taps after matching their brightness | Accepted |

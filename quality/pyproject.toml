@@ -3,7 +3,7 @@ name = "fgquality"
 version = "0.0.0"
 description = "Offline quality benchmarks for the frame generator, run against recorded dumps"
 requires-python = ">=3.12"
-dependencies = ["numpy", "pillow"]
+dependencies = ["numpy", "pillow", "fgref"]
 
 [project.scripts]
 fg-evaluate = "fgquality.evaluate:main"
@@ -11,6 +11,10 @@ fg-quad = "fgquality.quad:main"
 fg-wires = "fgquality.wires:main"
 fg-tsweep = "fgquality.tsweep:main"
 fg-character = "fgquality.character:main"
+fg-hud = "fgquality.hud:main"
+
+[tool.uv.sources]
+fgref = { workspace = true }
 
 [build-system]
 requires = ["hatchling"]

@@ -24,8 +24,8 @@ def test_gate_pair_is_moving():
         {"t": 0.45},
         {"flow_scale": 1.03},
         {"flow_scale": -1.0},
-        {"hud_threshold": 0.06},
-        {"hud_threshold": 0.04},
+        {"hud_tolerance": 0.06},
+        {"hud_tolerance": 0.0},
     ],
 )
 def test_gate_catches_injected_fault(options):

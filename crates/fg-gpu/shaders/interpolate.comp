@@ -3,7 +3,7 @@
 // Builds the frame at time t between the previous (t = 0) and current (t = 1) frame from the
 // scattered flow. Pixels no surface landed on get the flow of the background around them;
 // then both frames are sampled along that flow, taps that fall outside the screen are
-// replaced by the other frame, and HUD pixels are restored from the real frame.
+// replaced by the other frame, and the HUD of the presented frame is composed over the result.
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -20,13 +20,12 @@ layout(push_constant) uniform Params {
     float t;
     float consistencyLow;
     float consistencyHigh;
-    float hudThreshold;
+    float hudTolerance;
     float occlusionLow;
     float occlusionHigh;
     float farTolerance;
     float vignette;
     int layer;
-    vec4 holdCircles[4];
 } params;
 
 const int STEP_COUNT = 12;
@@ -137,19 +136,34 @@ vec3 fillHole(ivec2 pixel) {
     return vec3(0.0, 0.0, 3.0);
 }
 
-// 1 inside a hold circle (radius in screen heights, a few pixels of soft edge): the presented
-// frame, HUD included, is shown unchanged.
-float circleWeight(vec2 position) {
-    const float aspect = float(params.size.x) / float(params.size.y);
-    float weight = 0.0;
-    for (int index = 0; index < 4; ++index) {
-        const vec4 circle = params.holdCircles[index];
-        if (circle.z > 0.0) {
-            const float distance = length((position - circle.xy) * vec2(aspect, 1.0));
-            weight = max(weight, 1.0 - smoothstep(circle.z, circle.z + 0.004, distance));
-        }
-    }
-    return weight;
+const float GAIN_BIAS = 0.02;
+const float GAIN_LIMIT = 1.5;
+const float HUD_COLOUR_EPSILON = 0.02;
+const float HUD_MASK_LOW = 0.03;
+const float HUD_MASK_HIGH = 0.13;
+const float HUD_SNAP_LOW = 0.75;
+const float HUD_SNAP_HIGH = 0.90;
+const float HUD_DEVIATION_CAP = 0.10;
+
+// The smallest share of the presented pixel that is HUD, given the scene under it and a HUD colour in
+// [0, 1]. Differences up to hudTolerance are the game's post-processing. A share close to 1 snaps to 1.
+float hudCoverage(vec3 presented, vec3 scene) {
+    const vec3 difference = presented - scene;
+    const vec3 denoised = scene + sign(difference) * max(abs(difference) - params.hudTolerance, 0.0);
+    const vec3 byDarkening = vec3(greaterThan(scene, vec3(HUD_COLOUR_EPSILON))) * (1.0 - denoised / max(scene, HUD_COLOUR_EPSILON));
+    const vec3 byLightening = vec3(lessThan(scene, vec3(1.0 - HUD_COLOUR_EPSILON))) * ((denoised - scene) / max(1.0 - scene, HUD_COLOUR_EPSILON));
+    const vec3 bound = max(byDarkening, byLightening);
+    const float coverage = clamp(max(bound.r, max(bound.g, bound.b)), 0.0, 1.0);
+    return coverage + (1.0 - coverage) * smoothstep(HUD_SNAP_LOW, HUD_SNAP_HIGH, coverage);
+}
+
+// The HUD of the presented frame over the generated scene; the scene seen through a translucent element
+// may differ from the real current scene by at most HUD_DEVIATION_CAP per channel.
+vec3 composeHud(vec3 generated, vec3 presented, vec3 scene) {
+    const float coverage = hudCoverage(presented, scene);
+    const vec3 deviation = clamp(generated - scene, -HUD_DEVIATION_CAP, HUD_DEVIATION_CAP);
+    const vec3 withHud = clamp(presented + (1.0 - coverage) * deviation, 0.0, 1.0);
+    return mix(generated, withHud, smoothstep(HUD_MASK_LOW, HUD_MASK_HIGH, coverage));
 }
 
 // 0 in the middle and rising to 1 in the corners past the vignette radius: there the nearer
@@ -190,9 +204,9 @@ void main() {
     const float depthPrevious = texture(uDepthPrevious, (previousPosition + 0.5) * inverseSize).r;
     const float depthCurrent = texture(uDepthCurrent, (currentPosition + 0.5) * inverseSize).r;
 
-    const float disagreement = max(max(abs(fromPrevious.r - fromCurrent.r),
-                                       abs(fromPrevious.g - fromCurrent.g)),
-                                   abs(fromPrevious.b - fromCurrent.b));
+    const float brightnessGain = clamp(sqrt((dot(fromCurrent, vec3(1.0 / 3.0)) + GAIN_BIAS) / (dot(fromPrevious, vec3(1.0 / 3.0)) + GAIN_BIAS)), 1.0 / GAIN_LIMIT, GAIN_LIMIT);
+    const vec3 gainDifference = abs(fromPrevious * brightnessGain - fromCurrent / brightnessGain);
+    const float disagreement = max(max(gainDifference.r, gainDifference.g), gainDifference.b);
     // A tap that sees a different surface than the one the flow was found for (the depth at the
     // tap differs from the resolved depth) is hidden there and must not be blended in.
     const bool hasSurface = resolved.w > 0.5;
@@ -249,10 +263,8 @@ void main() {
 
     const vec3 presented = texelFetch(uPresented, pixel, 0).rgb;
     const vec3 expected = clamp(texelFetch(uCurrent, pixel, 0).rgb, 0.0, 1.0);
-    const float difference = max(max(abs(presented.r - expected.r), abs(presented.g - expected.g)),
-                                 abs(presented.b - expected.b));
     const vec2 position = (here + 0.5) / vec2(params.size);
     const vec3 nearerReal = params.t < 0.5 ? texelFetch(uPrevious, pixel, 0).rgb : expected;
-    const vec3 result = difference > params.hudThreshold ? presented : mix(generated, nearerReal, vignetteWeight(position));
-    imageStore(uOutput, pixel, vec4(mix(result, presented, circleWeight(position)), 1.0));
+    const vec3 shown = mix(generated, nearerReal, vignetteWeight(position));
+    imageStore(uOutput, pixel, vec4(composeHud(shown, presented, expected), 1.0));
 }

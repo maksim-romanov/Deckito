@@ -23,11 +23,10 @@ pub struct Profile {
     pub mode: Mode,
     pub consistency_low: f32,
     pub consistency_high: f32,
-    pub hud_threshold: f32,
+    pub hud_tolerance: f32,
     pub occlusion_low: f32,
     pub occlusion_high: f32,
     pub vignette: f32,
-    pub hold_circles: [[f32; 3]; fg_gpu::MAX_HOLD_CIRCLES],
     pub shortest_interval_ms: u64,
     pub longest_interval_ms: u64,
     pub real_fps_limit: u32,
@@ -63,11 +62,10 @@ impl Default for Profile {
             mode: Mode::Off,
             consistency_low: 0.03,
             consistency_high: 0.12,
-            hud_threshold: 0.05,
+            hud_tolerance: 0.03,
             occlusion_low: 0.10,
             occlusion_high: 0.30,
             vignette: 0.0,
-            hold_circles: [[0.0; 3]; fg_gpu::MAX_HOLD_CIRCLES],
             shortest_interval_ms: 8,
             longest_interval_ms: 100,
             real_fps_limit: 0,
@@ -115,7 +113,6 @@ impl Profile {
 
     pub fn parse(text: &str) -> Result<Profile, String> {
         let mut profile = Profile::default();
-        let mut circles = 0;
         for (number, line) in text.trim_start_matches('\u{feff}').lines().enumerate() {
             let line = line.split('#').next().unwrap_or("").trim();
             if line.is_empty() {
@@ -131,6 +128,15 @@ impl Profile {
                     .ok()
                     .filter(|parsed| parsed.is_finite())
                     .ok_or_else(|| format!("line {}: bad number for {key}", number + 1))
+            };
+            let non_negative_float = || {
+                float().and_then(|parsed| {
+                    if parsed >= 0.0 {
+                        Ok(parsed)
+                    } else {
+                        Err(format!("line {}: {key} must not be negative", number + 1))
+                    }
+                })
             };
             let boolean = || match value {
                 "true" => Ok(true),
@@ -152,26 +158,10 @@ impl Profile {
                 }
                 "consistency_low" => profile.consistency_low = float()?,
                 "consistency_high" => profile.consistency_high = float()?,
-                "hud_threshold" => profile.hud_threshold = float()?,
+                "hud_tolerance" => profile.hud_tolerance = non_negative_float()?,
                 "occlusion_low" => profile.occlusion_low = float()?,
                 "occlusion_high" => profile.occlusion_high = float()?,
                 "vignette" => profile.vignette = float()?,
-                "hold_circle" => {
-                    let numbers: Vec<f32> = value
-                        .split(',')
-                        .map(|part| part.trim().parse::<f32>().ok().filter(|parsed| parsed.is_finite()))
-                        .collect::<Option<_>>()
-                        .unwrap_or_default();
-                    if numbers.len() != 3 || circles == fg_gpu::MAX_HOLD_CIRCLES {
-                        return Err(format!(
-                            "line {}: hold_circle takes x, y, radius and at most {} circles",
-                            number + 1,
-                            fg_gpu::MAX_HOLD_CIRCLES
-                        ));
-                    }
-                    profile.hold_circles[circles] = [numbers[0], numbers[1], numbers[2]];
-                    circles += 1;
-                }
                 "shortest_interval_ms" => profile.shortest_interval_ms = integer()?,
                 "longest_interval_ms" => profile.longest_interval_ms = integer()?,
                 "overlay" => profile.overlay = boolean()?,
@@ -279,22 +269,30 @@ mod tests {
 
     #[test]
     fn parses_values_and_comments() {
-        let profile = Profile::parse("# rdr2\nmode = \"present\"\nhud_threshold = 0.1 # strict\n").unwrap();
+        let profile = Profile::parse("# rdr2\nmode = \"present\"\nhud_tolerance = 0.1 # strict\n").unwrap();
         assert_eq!(profile.mode, Mode::Present);
-        assert_eq!(profile.hud_threshold, 0.1);
+        assert_eq!(profile.hud_tolerance, 0.1);
         assert_eq!(profile.consistency_low, Profile::default().consistency_low);
     }
 
     #[test]
-    fn parses_hold_circles_and_vignette() {
-        let profile =
-            Profile::parse("vignette = 1.2\nhold_circle = 0.12, 0.8, 0.09\nhold_circle = 0.05,0.7,0.02\n").unwrap();
+    fn parses_vignette_and_tolerance() {
+        let profile = Profile::parse("vignette = 1.2\nhud_tolerance = 0.05\n").unwrap();
         assert_eq!(profile.vignette, 1.2);
-        assert_eq!(profile.hold_circles[0], [0.12, 0.8, 0.09]);
-        assert_eq!(profile.hold_circles[1], [0.05, 0.7, 0.02]);
-        assert_eq!(profile.hold_circles[2], [0.0; 3]);
-        assert!(Profile::parse("hold_circle = 0.1, 0.2").is_err());
-        assert!(Profile::parse(&"hold_circle = 0.1, 0.2, 0.3\n".repeat(5)).is_err());
+        assert_eq!(profile.hud_tolerance, 0.05);
+        assert_eq!(Profile::default().hud_tolerance, 0.03);
+    }
+
+    #[test]
+    fn rejects_removed_and_negative_hud_keys() {
+        for line in [
+            "hold_circle = 0.1, 0.2, 0.3",
+            "hud_threshold = 0.05",
+            "hud_tolerance = -0.1",
+            "hud_tolerance = inf",
+        ] {
+            assert!(Profile::parse(line).is_err(), "{line}");
+        }
     }
 
     #[test]
@@ -358,12 +356,7 @@ mod tests {
         ] {
             assert!(Profile::parse(line).is_err(), "{line}");
         }
-        for line in [
-            "vignette = nan",
-            "hud_threshold = inf",
-            "hold_circle = 0.1, 0.2, x",
-            "hold_circle = 0.1, 0.2",
-        ] {
+        for line in ["vignette = nan", "hud_tolerance = inf"] {
             assert!(Profile::parse(line).is_err(), "{line}");
         }
     }
@@ -405,7 +398,7 @@ mod tests {
         assert_eq!(file.current().mode, Mode::Present);
         assert!(!file.refresh());
         std::thread::sleep(std::time::Duration::from_millis(20));
-        std::fs::write(&path, "mode = present\nhud_threshold = 0.1\n").unwrap();
+        std::fs::write(&path, "mode = present\nhud_tolerance = 0.1\n").unwrap();
         assert!(file.refresh());
         assert_eq!(file.current().mode, Mode::Present);
         std::fs::write(&path, "garbage").unwrap();

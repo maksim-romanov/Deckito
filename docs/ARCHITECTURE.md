@@ -26,7 +26,7 @@ The layer finds three 1280x800 frame buffers by format, size and pass order (`ro
 
 The search is fixed in `crates/fg-layer/src/roles.rs` and tuned on RDR2 on its native Vulkan path. A profile does not change it. A game with other formats, another velocity encoding or a DX12 path through VKD3D-Proton needs changes to that search before a profile can work for it.
 
-The copies live in a ring of slots; two adjacent real frames are needed. The HUD comes from the presented frame (the swapchain): where it differs from the HUD-less colour by more than `hud_threshold`, the pixel is taken from the real frame.
+The copies live in a ring of slots; two adjacent real frames are needed. The HUD comes from the presented frame (the swapchain): from its difference to the HUD-less colour the shader estimates how much of each pixel the HUD covers, and composes the HUD over the generated scene ([decision 0025](decisions/0025-compose-hud-with-estimated-transparency.md)).
 
 ## Generation (`crates/fg-gpu`)
 
@@ -37,8 +37,8 @@ For every moment `t` between the frames (1/3 and 2/3 at ×3) there are three pas
 3. **interpolate**:
    - holes: a thin crack takes the flow of its neighbour, a wide one (uncovered background) takes the flow of the farthest surface found by eight rays;
    - samples from the previous and the current frame along the flow; a sample whose depth does not match the found surface is not used for this pixel, and in holes the frame whose sample lies on the farther surface is used;
-   - fall back to the nearest real frame when colour and depth disagree, fade out near screen borders;
-   - the HUD comes from the real frame, and `hold_circle` areas show the real frame as is.
+   - fall back to the nearest real frame when colour (compared after brightness matching, [decision 0026](decisions/0026-compare-taps-after-brightness-matching.md)) and depth disagree, fade out near screen borders;
+   - the HUD of the real frame is composed over the result: opaque elements as they are, translucent ones over the moving scene.
 
 Generation runs on two lanes (`generate.rs`): each owns its command buffers, fences, outputs and `FrameGen`. A frame uses the next idle lane; the game thread never waits for GPU work of an earlier frame, and with both lanes busy the frame goes out without generated frames (`generation-skipped` in `layer.log`). The store copy starts with an `ALL_COMMANDS` barrier, so overwriting a slot waits on the GPU for generation that still reads it.
 

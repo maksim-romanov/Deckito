@@ -28,9 +28,6 @@ dependencies = [
 [[package]]
 name = "fg-core"
 version = "0.1.1"
-dependencies = [
- "fg-gpu",
-]
 
 [[package]]
 name = "fg-gpu"

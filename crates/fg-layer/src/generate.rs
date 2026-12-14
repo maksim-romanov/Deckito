@@ -188,11 +188,10 @@ pub fn gpu_config(profile: &Profile) -> fg_gpu::Config {
     fg_gpu::Config {
         consistency_low: profile.consistency_low,
         consistency_high: profile.consistency_high,
-        hud_threshold: profile.hud_threshold,
+        hud_tolerance: profile.hud_tolerance,
         occlusion_low: profile.occlusion_low,
         occlusion_high: profile.occlusion_high,
         vignette: profile.vignette,
-        hold_circles: profile.hold_circles,
         ..fg_gpu::Config::default()
     }
 }

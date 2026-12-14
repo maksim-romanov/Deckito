@@ -18,7 +18,7 @@ One term per concept, used in code, logs, configuration and documents.
 | roles | the search that finds those buffers by format, size and pass order |
 | scatter, resolve, interpolate | the three GPU passes that produce a generated frame |
 | hole | a pixel region of a generated frame that no source pixel covers |
-| hold circle | a circle that shows the real frame as is (`hold_circle`), e.g. the minimap |
+| HUD coverage | the share of a presented pixel that is HUD, estimated from the presented frame and the HUD-less colour |
 | present hook | the `vkQueuePresentKHR` hook that copies buffers and starts generation |
 | presenter | the thread that executes presents on a schedule |
 | schedule | the planned display moments of real and generated frames, built by `pacing` |

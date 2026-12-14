@@ -9,6 +9,7 @@ Recorded RDR2 dumps live in the ignored `data/` folder and are never published. 
 | `quad.py` | Ground truth for t=1/3 and 2/3 (frames Q..Q+3, game velocity chained over three steps, so pessimistic). `--extra '--vignette 1.2'` passes flags to `fg-bench`. |
 | `pairs-live.json` | Frame triples from the 30 fps live recording; use with `FG_DATA=<dir with dumps>/ FG_PAIRS=quality/src/fgquality/data/pairs-live.json uv run fg-evaluate ...` (the dumps are not in git). |
 | `character.py` | Edge and ghost metrics on the same t=1/3, 2/3 frames: edge raggedness, ghost energy, sharpness, flicker between the two frames. |
+| `hud.py` | HUD benchmark on the same 20 triples: how well each way of placing the HUD over the generated frame matches the real presented frame, in the HUD area and outside it. `uv run fg-hud --bench target/release/fg-bench`. |
 | `tsweep.py` | Ground-truth-free coherence check across t: hand-over to the real frames, monotonicity, jumps. Baseline in `baseline-tsweep.json`. |
 
 ```sh

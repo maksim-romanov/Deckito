@@ -28,4 +28,6 @@ Goal: RDR2 at 1280x800 and 90 Hz without losing sharpness, ×3 from 30 real fram
 | ×4, ×5 as the usual mode | fewer real frames, worse; still available through `generated_frames` |
 | Vignette and a border at the screen edges | worse metric |
 | Depth in the pixel neighbourhood to hide a sample | no change |
+| 3×3 median of the flow | +0.4% tolerance-band error, better on 3 of 20 pairs |
+| Per-pixel flow choice by agreement of the two taps | -0.6%, 18 extra taps per pixel; not worth the cost |
 | Averaging several similar flow variants | about 1% |

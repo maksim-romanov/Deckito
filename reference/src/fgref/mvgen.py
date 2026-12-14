@@ -176,7 +176,15 @@ SURFACE_LOW = 0.15
 SURFACE_HIGH = 0.4
 BORDER_FADE = 4.0
 BORDER_BIAS = 0.125
-CIRCLE_SOFT_EDGE = 0.004
+HUD_TOLERANCE = 0.03
+HUD_COLOUR_EPSILON = 0.02
+HUD_MASK_LOW = 0.03
+HUD_MASK_HIGH = 0.13
+HUD_SNAP_LOW = 0.75
+HUD_SNAP_HIGH = 0.90
+HUD_DEVIATION_CAP = 0.10
+GAIN_BIAS = 0.02
+GAIN_LIMIT = 1.5
 VIGNETTE_OUTER = 1.41421356
 FILL_CRACK = 1
 FILL_DISOCCLUSION = 2
@@ -190,7 +198,7 @@ WEIGHT_SUM_FLOOR = 1e-3
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class GeneratorOptions:
-    """Push-constant values of the three passes (defaults of fg_gpu::Config); circles are (x, y, radius)."""
+    """Push-constant values of the three passes (defaults of fg_gpu::Config)."""
 
     t: float = 0.5
     edge_threshold: float = 0.15
@@ -199,11 +207,10 @@ class GeneratorOptions:
     far_tolerance: float = 0.15
     consistency_low: float = 0.03
     consistency_high: float = 0.12
-    hud_threshold: float = HUD_DIFFERENCE_THRESHOLD
+    hud_tolerance: float = HUD_TOLERANCE
     occlusion_low: float = 0.10
     occlusion_high: float = 0.30
     vignette: float = 0.0
-    hold_circles: tuple[tuple[float, float, float], ...] = ()
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -281,6 +288,15 @@ def _decode_depth(keys: NDArray[np.uint32]) -> NDArray[np.float32]:
     bits = (keys >> np.uint32(INDEX_BITS)).astype(np.float32)
     decoded = np.exp2(bits * np.float32(DEPTH_LOG2_RANGE / DEPTH_LEVELS) - np.float32(DEPTH_LOG2_RANGE))
     return np.where(bits == 0, np.float32(0.0), decoded).astype(np.float32)
+
+
+def _brightness_robust_disagreement(
+    from_previous: NDArray[np.float32], from_current: NDArray[np.float32]
+) -> NDArray[np.float32]:
+    """Largest channel difference of the two taps after each is scaled halfway towards the other's brightness."""
+    ratio = (from_current.mean(axis=-1) + np.float32(GAIN_BIAS)) / (from_previous.mean(axis=-1) + np.float32(GAIN_BIAS))
+    gain = np.clip(np.sqrt(ratio), np.float32(1 / GAIN_LIMIT), np.float32(GAIN_LIMIT))[..., None]
+    return np.abs(from_previous * gain - from_current / gain).max(axis=-1).astype(np.float32)
 
 
 def resolve_keys(
@@ -393,17 +409,42 @@ def _border_weight(x: NDArray[np.float32], y: NDArray[np.float32], height: int, 
     return np.clip(np.minimum(edge_x, edge_y) / np.float32(BORDER_FADE) + np.float32(BORDER_BIAS), 0.0, 1.0)
 
 
-def _circle_weight(
-    x: NDArray[np.float32], y: NDArray[np.float32], circles: tuple[tuple[float, float, float], ...]
+def hud_transparency(
+    presented: NDArray[np.float32], scene: NDArray[np.float32], tolerance: float = HUD_TOLERANCE
 ) -> NDArray[np.float32]:
-    height, width = x.shape
-    aspect = np.float32(width / height)
-    weight = np.zeros(x.shape, dtype=np.float32)
-    for centre_x, centre_y, radius in circles:
-        if radius > 0.0:
-            distance = np.hypot((x - np.float32(centre_x)) * aspect, y - np.float32(centre_y))
-            weight = np.maximum(weight, 1.0 - _smoothstep(radius, radius + CIRCLE_SOFT_EDGE, distance))
-    return weight.astype(np.float32)
+    """Smallest per-pixel HUD coverage that explains `presented` over `scene` with a HUD colour in [0, 1].
+
+    Differences up to `tolerance` are the game's post-processing noise. A coverage close to 1 snaps to 1, since the
+    bound of a saturated colour over a mid-tone scene falls a little short of an opaque element.
+    """
+    epsilon = np.float32(HUD_COLOUR_EPSILON)
+    difference = presented - scene
+    denoised = scene + np.sign(difference) * np.maximum(np.abs(difference) - np.float32(tolerance), np.float32(0.0))
+    by_darkening = np.where(scene > epsilon, 1.0 - denoised / np.maximum(scene, epsilon), 0.0)
+    by_lightening = np.where(scene < 1.0 - epsilon, (denoised - scene) / np.maximum(1.0 - scene, epsilon), 0.0)
+    bound = np.clip(np.maximum(by_darkening, by_lightening).max(axis=-1), 0.0, 1.0).astype(np.float32)
+    return (bound + (1.0 - bound) * _smoothstep(HUD_SNAP_LOW, HUD_SNAP_HIGH, bound)).astype(np.float32)
+
+
+def compose_hud(
+    generated: NDArray[np.float32],
+    presented: NDArray[np.float32],
+    scene: NDArray[np.float32],
+    tolerance: float = HUD_TOLERANCE,
+    deviation_cap: float | None = HUD_DEVIATION_CAP,
+) -> NDArray[np.float32]:
+    """Puts the HUD of `presented` over the `generated` scene; `scene` is the real current colour without HUD.
+
+    With a `deviation_cap`, the generated scene seen through a translucent element differs from `scene` by at most
+    that much per channel, scaled by the element's transparency.
+    """
+    coverage = hud_transparency(presented, scene, tolerance)
+    weight = _smoothstep(HUD_MASK_LOW, HUD_MASK_HIGH, coverage)[..., None].astype(np.float32)
+    deviation = generated - scene
+    if deviation_cap is not None:
+        deviation = np.clip(deviation, -deviation_cap, deviation_cap)
+    with_hud = np.clip(presented + (np.float32(1.0) - coverage[..., None]) * deviation, 0.0, 1.0)
+    return _mix(generated, with_hud, weight).astype(np.float32)
 
 
 def _vignette_weight(x: NDArray[np.float32], y: NDArray[np.float32], vignette: float) -> NDArray[np.float32]:
@@ -436,7 +477,7 @@ def generate_frame(inputs: GeneratorInputs, options: GeneratorOptions) -> NDArra
     depth_previous = _nearest(inputs.depth_previous, previous_x, previous_y)
     depth_current = _nearest(inputs.depth_current, current_x, current_y)
 
-    disagreement = np.abs(from_previous - from_current).max(axis=-1)
+    disagreement = _brightness_robust_disagreement(from_previous, from_current)
     visible_previous = _surface_visibility(depth_previous, resolved.depth, resolved.covered)
     visible_current = _surface_visibility(depth_current, resolved.depth, resolved.covered)
     visible = np.minimum(visible_previous, visible_current)
@@ -476,9 +517,7 @@ def generate_frame(inputs: GeneratorInputs, options: GeneratorOptions) -> NDArra
     generated = _mix(from_previous, generated, _border_weight(current_x, current_y, height, width)[..., None])
 
     expected = np.clip(inputs.current, 0.0, 1.0)
-    is_hud = (np.abs(inputs.presented - expected).max(axis=-1) > options.hud_threshold)[..., None]
     position_x, position_y = (xs + np.float32(0.5)) / np.float32(width), (ys + np.float32(0.5)) / np.float32(height)
     nearer_real = inputs.previous if options.t < NEARER_REAL_SWITCH else expected
     shown = _mix(generated, nearer_real, _vignette_weight(position_x, position_y, options.vignette)[..., None])
-    result = np.where(is_hud, inputs.presented, shown)
-    return _mix(result, inputs.presented, _circle_weight(position_x, position_y, options.hold_circles)[..., None])
+    return compose_hud(shown, inputs.presented, expected, options.hud_tolerance)

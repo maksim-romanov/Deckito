@@ -1,6 +1,6 @@
 # 0020. Show the real frame inside the minimap
 
-Status: Accepted
+Status: Superseded by [0025](0025-compose-hud-with-estimated-transparency.md)
 
 ## Decision
 

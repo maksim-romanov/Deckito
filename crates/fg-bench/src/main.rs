@@ -388,21 +388,11 @@ fn run() -> Result<(), String> {
     }
     let iterations: u32 = arguments.number::<u32>("iterations", 50).max(1);
     let warmup: u32 = arguments.number::<u32>("warmup", 0);
-    let mut hold_circles = [[0.0f32; 3]; fg_gpu::MAX_HOLD_CIRCLES];
-    if let Some(list) = arguments.values.get("hold-circles") {
-        for (slot, circle) in list.split(';').take(fg_gpu::MAX_HOLD_CIRCLES).enumerate() {
-            let numbers: Vec<f32> = circle.split(',').filter_map(|part| part.trim().parse().ok()).collect();
-            if numbers.len() != 3 {
-                return Err(format!("bad --hold-circles entry {circle}"));
-            }
-            hold_circles[slot] = [numbers[0], numbers[1], numbers[2]];
-        }
-    }
     let config = Config {
         passes: arguments.number::<usize>("passes", 3),
         vignette: arguments.number::<f32>("vignette", 0.0),
         layer: arguments.number::<i32>("layer", 0),
-        hold_circles,
+        hud_tolerance: arguments.number::<f32>("hud-tolerance", Config::default().hud_tolerance),
         ..Config::default()
     };
 

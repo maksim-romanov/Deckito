@@ -173,12 +173,14 @@ name = "fgquality"
 version = "0.0.0"
 source = { editable = "quality" }
 dependencies = [
+    { name = "fgref" },
     { name = "numpy" },
     { name = "pillow" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "fgref", editable = "reference" },
     { name = "numpy" },
     { name = "pillow" },
 ]
