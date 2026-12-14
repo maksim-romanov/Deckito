@@ -17,4 +17,4 @@ paths:
 - Docstrings follow `.claude/rules/comments.md`: none that restate the name; a contract (errors, units) only when the name cannot carry it. A function has at most 7 parameters: beyond that, a frozen keyword-only dataclass. Booleans are keyword-only and passed by keyword.
 - Exceptions: raise a specific type with the message in a variable or a custom class; never `except Exception` without re-raise.
 - `# noqa` / `# type: ignore` only with a rule code and a reason; never to silence a rule that the fix would satisfy.
-- Checks: `uv run ruff check .`, `uv run ruff format .`, `uv run ty check`, `uv run pytest`, `bash .claude/hooks/python-ratchet.sh` (counts may only go down). Modules import each other as `from fgquality import metrics`; no `sys.path` edits.
+- Modules import each other as `from fgquality import metrics`; no `sys.path` edits. Checks: `AGENTS.md`.
