@@ -18,7 +18,7 @@ A feature or a behaviour change starts as an issue with the idea. The maintainer
 - `scripts/lint.sh`, `cargo test --workspace`, `python3 scripts/check_docs.py` and `quality/gate.sh` pass. The gate needs local frame dumps; if you cannot run it, say so in the pull request.
 - A deliberate generator change updates `quality/golden.sha256` in its own commit.
 - A change that alters behaviour, settings or structure updates its docs in the same pull request. A new decision gets a file in [docs/decisions/](docs/decisions/README.md).
-- Commit messages: conventional prefix (`feat`, `fix`, `docs`, `refactor`), one short paragraph of what and why.
+- Commit messages and pull request titles: `type(scope)!: description` (types and the `!` rule: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#release)), then one short paragraph of what and why. Versions and `CHANGELOG.md` are not edited by hand.
 - Recorded game frames (`data/`) are never committed.
 
 AI coding agents read [AGENTS.md](AGENTS.md).

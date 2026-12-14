@@ -31,3 +31,4 @@ One file per decision: what was chosen, why, and what would make us revisit it. 
 | [0025](0025-compose-hud-with-estimated-transparency.md) | Compose the HUD with an estimated transparency | Accepted |
 | [0026](0026-compare-taps-after-brightness-matching.md) | Compare the two taps after matching their brightness | Accepted |
 | [0027](0027-target-steam-deck-for-many-games.md) | Target the Steam Deck game by game, by our own measurements | Accepted |
+| [0028](0028-release-with-release-please.md) | Release with release-please from conventional commits | Accepted |

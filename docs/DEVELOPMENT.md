@@ -19,15 +19,11 @@ Shaders live in `crates/fg-gpu/shaders`. Rebuild the SPIR-V with `glslangValidat
 
 ## Release
 
-Set the new version in `Cargo.toml`, merge, then push a matching tag:
+release-please does it ([decision 0028](decisions/0028-release-with-release-please.md)); do not edit versions, tags or `CHANGELOG.md` by hand. After feature or fix commits reach `main`, it keeps one Release PR open with the next version in `Cargo.toml`, `decky-plugin/package.json`, `Cargo.lock` and the changelog. Merge that PR to release: the `release-please` workflow builds the archive, the Decky plugin zip and `install.sh` (from `scripts/get-deckito.sh`), attests the archive and the plugin zip, uploads them to the draft GitHub Release and publishes it. The build fails when the tag and the crate version differ.
 
-```sh
-git tag v<version> && git push origin v<version>
-```
+Pull requests are squash-merged and the title becomes the commit, so it must read `type(scope)!: description` with type `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `build`, `ci`, `chore` or `revert`. Only `feat`, `fix` and `perf` appear in the changelog; `!` marks a change that breaks profiles or the install and raises the minor version before 1.0. Force a version with a `Release-As: x.y.z` footer. The `pr-title` workflow checks titles; `.githooks/commit-msg` checks local commits (`git config core.hooksPath .githooks`).
 
-The `release` workflow builds the archive, the Decky plugin zip and `install.sh` (from `scripts/get-deckito.sh`), attests the archive and the plugin zip (tags only) and publishes a GitHub Release. It fails when the tag and the crate version differ. Pushes to `main` that touch `crates/`, `decky-plugin/`, `deploy/`, `scripts/`, `Cargo.*` or the toolchain run the same build without publishing.
-
-A local build: `scripts/build-release.sh`.
+Pushes to `main` that touch `crates/`, `decky-plugin/`, `deploy/`, `scripts/`, `Cargo.*` or the toolchain also run the same build without publishing. A local build: `scripts/build-release.sh`.
 
 ## Landing page
 

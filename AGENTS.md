@@ -34,7 +34,7 @@ Implicit Vulkan layer loaded into a game process. Hot path = the game's render t
 
 ## Hard rules
 
-- English only in code, comments, docs, commits. Commit messages: short, human, no AI attribution.
+- English only in code, comments, docs, commits. Commit messages: `type(scope)!: description` (`!` for a change that breaks profiles or the install), short, human, no AI attribution. Never edit versions or `CHANGELOG.md`: release-please does (`docs/DEVELOPMENT.md`).
 - Never commit or push unless asked. A deliberate change of `quality/golden.sha256` goes in its own commit with the reason.
 - Names are full words (`device`, not `dev`); no abbreviations except Vulkan spec names.
 - Code reads without comments: rename, extract, use an enum or a const first. Comment rules: `.claude/rules/comments.md`. Every `unsafe` block has a `// SAFETY:` comment naming the invariant.

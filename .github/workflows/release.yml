@@ -10,8 +10,13 @@ on:
       - "rust-toolchain.toml"
       - "scripts/**"
       - ".github/workflows/release.yml"
-    tags: ["v*"]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      tag_name:
+        description: Release tag created by release-please; empty builds without publishing
+        type: string
+        default: ""
 
 permissions: {}
 
@@ -33,13 +38,15 @@ jobs:
       - run: pip install ziglang cargo-zigbuild
       - run: sudo apt-get update && sudo apt-get install -y zip
       - name: Tag matches the crate version
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: inputs.tag_name != ''
+        env:
+          TAG_NAME: ${{ inputs.tag_name }}
         run: |
           version="$(cargo metadata --no-deps --format-version 1 --locked | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]=="fg-layer"))')"
-          [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "tag $GITHUB_REF_NAME does not match version $version" >&2; exit 1; }
+          [ "$TAG_NAME" = "v$version" ] || { echo "tag $TAG_NAME does not match version $version" >&2; exit 1; }
       - run: scripts/build-release.sh
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: inputs.tag_name != ''
         with:
           subject-path: |
             dist-release/deckito-linux-x86_64.tar.gz
@@ -55,7 +62,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: inputs.tag_name != ''
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -67,7 +74,8 @@ jobs:
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ inputs.tag_name }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes --draft \
+          gh release upload "$TAG_NAME" --repo "$GITHUB_REPOSITORY" --clobber \
             deckito-linux-x86_64.tar.gz deckito-linux-x86_64.tar.gz.sha256 deckito-control.zip install.sh
-          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false
+          gh release edit "$TAG_NAME" --repo "$GITHUB_REPOSITORY" --draft=false
