@@ -6,27 +6,66 @@ updates:
       interval: weekly
     commit-message:
       prefix: "ci(deps)"
+    groups:
+      release-artifacts:
+        patterns:
+          - "actions/upload-artifact"
+          - "actions/download-artifact"
+      actions-minor-patch:
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch
   - package-ecosystem: cargo
     directory: /
     schedule:
       interval: weekly
     commit-message:
       prefix: "chore(deps)"
+    groups:
+      cargo-minor-patch:
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch
   - package-ecosystem: uv
     directory: /
     schedule:
       interval: weekly
     commit-message:
       prefix: "chore(deps)"
+    groups:
+      uv-minor-patch:
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch
   - package-ecosystem: npm
     directory: /site
     schedule:
       interval: weekly
     commit-message:
       prefix: "chore(deps)"
+    groups:
+      site-minor-patch:
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch
   - package-ecosystem: npm
     directory: /decky-plugin
     schedule:
       interval: weekly
     commit-message:
       prefix: "chore(deps)"
+    groups:
+      plugin-minor-patch:
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch
