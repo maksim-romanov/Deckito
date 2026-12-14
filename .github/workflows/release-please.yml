@@ -5,9 +5,14 @@ on:
 
 permissions: {}
 
+concurrency:
+  group: release-please
+  cancel-in-progress: false
+
 jobs:
   release-please:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
       pull-requests: write
@@ -28,6 +33,7 @@ jobs:
     if: needs.release-please.outputs.prs_created == 'true'
     needs: release-please
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:
