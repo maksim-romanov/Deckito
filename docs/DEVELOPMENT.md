@@ -25,6 +25,10 @@ Pull requests are squash-merged and the title becomes the commit, so it must rea
 
 Pushes to `main` that touch `crates/`, `decky-plugin/`, `deploy/`, `scripts/`, `Cargo.*` or the toolchain also run the same build without publishing. A local build: `scripts/build-release.sh`.
 
+## Branches
+
+A pull request's branch is deleted when it is merged. The `branch-cleanup` workflow runs every Monday and deletes the rest: branches whose pull request is closed or merged and that have no newer commits, and branches with no pull request and no commits for 30 days. Run it by hand with `dry_run` on to see the list first.
+
 ## Landing page
 
 ```sh
