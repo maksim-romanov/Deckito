@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Enable with: git config core.hooksPath .githooks
+set -euo pipefail
+title=$(head -n 1 "$1")
+pattern='^(feat|fix|perf|refactor|docs|test|build|ci|chore|revert)(\([a-z0-9._-]+\))?!?: .+'
+case "$title" in
+  Merge\ *|Revert\ \"*|fixup!\ *|squash!\ *) exit 0 ;;
+esac
+[[ "$title" =~ $pattern ]] || {
+  echo "commit title must be '<type>(<scope>)!: <description>' with type feat, fix, perf, refactor, docs, test, build, ci, chore or revert" >&2
+  exit 1
+}

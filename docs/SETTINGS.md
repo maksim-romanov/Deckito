@@ -2,6 +2,8 @@
 
 Per game, in `~/.config/deck-framegen/profiles/<executable>.toml` (lowercase name without the extension, so `RDR2.exe` uses `rdr2.toml`), reloaded while the game runs. `DECKFG_PROFILE=<path>` picks a file explicitly. A process without a profile file runs with the layer off. A working example is `deploy/rdr2.toml` (overlay and marker on).
 
+A profile with an unknown key, an unknown `mode` or `logging` value, a boolean other than `true` or `false`, or a non-finite number is rejected: the layer stays off and the error is logged once. `#` comments (also after a value) and a leading byte order mark are ignored. An empty profile uses every default below.
+
 A profile holds settings only. It does not tell the layer where the game's depth and velocity buffers are; that search is built in and tuned on RDR2 (see [ARCHITECTURE.md](ARCHITECTURE.md#data-from-the-game)).
 
 | Key | Meaning |
@@ -19,12 +21,11 @@ A profile holds settings only. It does not tell the layer where the game's depth
 | `min_present_gap_micros` | least time between two presents, up to 50000 (default 11100, the 90 Hz period) |
 | `shortest_interval_ms`, `longest_interval_ms` | real-frame intervals outside this range (default 8 and 100) are not used to pace generated frames |
 | `real_fps_limit` | cap on real frames per second, up to 240 (30 for ×3 at 90 Hz) |
-| `hold_circle = x, y, radius` | show the real frame inside a circle, e.g. the minimap (up to 4) |
 | `vignette` | show the nearer real frame in the screen corners (0 = off) |
 | `overlay` | draw real and shown fps |
 | `generated_marker` | draw a red circle on generated frames (default false) |
 | `force_fifo` | force the FIFO present mode (default true) |
-| `consistency_low`, `consistency_high`, `occlusion_low`, `occlusion_high`, `hud_threshold` | generator thresholds, tuned on RDR2 (defaults 0.03, 0.12, 0.10, 0.30, 0.05); change them only with the debug layers open |
+| `consistency_low`, `consistency_high`, `occlusion_low`, `occlusion_high`, `hud_tolerance` | generator thresholds, tuned on RDR2 (defaults 0.03, 0.12, 0.10, 0.30, 0.03); `hud_tolerance` is the difference between the presented frame and the colour without HUD that counts as the game's post-processing, not as HUD (at least 0); change them only with the debug layers open |
 
 The Decky plugin has an Auto switch with a target FPS slider and a manual Off, 2x, 3x slider; a setting that needs more images than the game started with applies after a restart. `real_fps_limit` wins over the Steam limit; without it the limit is read from gamescope with `xprop`.
 

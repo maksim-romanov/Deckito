@@ -1,16 +1,19 @@
 # Resource budgets
 
-Targets and measurements on the Deck (RDR2, city, 90 Hz, ×3, 2026-12-10).
+Targets for the Deck. Observed values: [PERFORMANCE.md](PERFORMANCE.md).
 
 | Resource | Target | How to measure |
 |---|---|---|
-| GPU for a pair of generated frames | at most 4 ms at 1280x800 (measured 3.7 ms) | Vulkan timestamp queries around each pass |
-| CPU per frame in the layer | under 0.4 ms (measured 0.33 ms) | timing of the present hook |
+| GPU for a pair of generated frames | at most 4 ms at 1280x800 | Vulkan timestamp queries around each pass |
+| CPU per frame in the layer | under 0.4 ms | timing of the present hook |
 | Allocations on the hot path | 0 | review; no automatic check yet |
 | Memory on top of the game | under 100 MB | `/proc/<pid>/smaps`, Vulkan memory budget |
 | Threads | few helper threads (presenter, spare pool, watchdog, logger), low priority | thread list |
-| Power | no more than MAKO at the same FPS | amdgpu `hwmon` (power), to be checked on the Deck |
-| Quality | no worse than MAKO on the same clips | PSNR, SSIM, LPIPS, HUD area separately |
+| Power | not measured yet; the first measurement sets the floor | whole-device power: battery discharge at fixed brightness, amdgpu `hwmon` |
+| Quality | no worse than the last release on the same clips | PSNR, SSIM, LPIPS, HUD area separately ([BENCHMARKS.md](BENCHMARKS.md)) |
+| Stability | no hang in an hour-long session | the `present stuck` line in the log; no recorded run yet |
+| Shown interval | p95 at most 14 ms (provisional, set from the first observations) | stored trace of presents; see [BENCHMARKS.md](BENCHMARKS.md) |
+| Lost frames | at most 2% (provisional) | counted from the same trace |
 
 Ways to save cost:
 - motion field at quarter resolution;
@@ -21,5 +24,3 @@ Ways to save cost:
 - generation is skipped in static scenes and on scene cuts.
 
 Bandwidth reference: about 88 GB/s shared by everything, 55-60 GB/s really available to compute. One pass over an RGBA8 1280x800 frame reads 4 MB.
-
-Added after measurements: shown interval p95 at most 14 ms (measured 12-14), lost frames at most 2% (measured 1-2%).

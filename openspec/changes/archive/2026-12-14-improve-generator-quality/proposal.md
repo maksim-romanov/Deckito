@@ -1,0 +1,25 @@
+# Proposal
+
+## Why
+
+The HUD is cut out of the generated frame by a hard colour threshold plus hand-placed `hold_circle` regions. The result is ugly: the translucent minimap tears, a seam runs along the border of every cut-out, and every new HUD element needs coordinates. A study of two open-source competitors (Ghostframe, Syluxium Motion) and measurements on our own recordings show the HUD can be recomposed from data we already copy, with no regions to place. The same study left a list of cheap quality ideas and one expensive one (a small convolutional blend) that need a place in the spec before work starts.
+
+## What Changes
+
+- The HUD is recomposed over the generated scene using a per-pixel transparency estimated from the presented frame and the game's colour without HUD. Measured on 20 recorded triples: HUD-area PSNR 20.44 → 21.45 dB with the same output outside the HUD.
+- **BREAKING**: `hold_circle` is removed (no measurable gain over the threshold: 20.48 vs 20.44 dB).
+- **BREAKING**: `hud_threshold` is replaced by `hud_tolerance` (the noise the game adds after the HUD-less copy); the meaning changes from a cut-off to a tolerance.
+- Other candidate improvements from the study (per-pixel vector choice by two-sided agreement, a vector median, a brightness-robust matching cost, synthetic ground-truth scenes for the quality gate) are evaluated one by one with the same harness and adopted only on a measured gain.
+
+## Capabilities
+
+### New Capabilities
+
+- `hud-compositing`: how the presented frame's HUD is placed over a generated frame, with no per-game regions.
+
+## Impact
+
+- Shader `crates/fg-gpu/shaders/interpolate.comp` (and the committed SPIR-V), `crates/fg-gpu/src/lib.rs`, `crates/fg-core/src/config.rs`, `crates/fg-layer/src/generate.rs`, `crates/fg-bench/src/main.rs`.
+- Python reference in `reference/` and the quality tooling in `quality/` (a new HUD evaluation on triples of consecutive frames).
+- `quality/golden.sha256` changes in its own commit.
+- Docs: `docs/SETTINGS.md`, `ARCHITECTURE.md`, `GLOSSARY.md`, `deploy/rdr2.toml`; ADR 0025 supersedes ADR 0020.

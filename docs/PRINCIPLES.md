@@ -62,11 +62,13 @@ Code style, readability rules and the vocabulary: `docs/CODE_STYLE.md`, `docs/GL
 
 | Item | Value |
 |---|---|
-| Device | Steam Deck OLED, SteamOS 3.x (Arch, gamescope), Proton |
+| Device | Steam Deck OLED and LCD, SteamOS 3.x (Arch, gamescope), Proton. The LCD is a target but not tested yet |
 | Compute | one APU: 4 Zen 2 cores (8 threads), RDNA 2, 8 compute units |
 | Memory | 16 GB shared by CPU and GPU; one 1280x800 image is about 4 MB of the game's memory |
 | Power | one CPU and GPU budget up to 15 W; the tuned games are CPU-bound |
-| Display | 1280x800, 90 Hz, presentation slot 11.11 ms |
+| Display | 1280x800; OLED 90 Hz, presentation slot 11.11 ms; LCD 60 Hz, slot 16.67 ms |
 | Game frame | 30 real frames per second (33.3 ms) |
 
-Consequence: work on the game thread stays well under 1 ms per real frame. A presentation slot longer than 11.11 ms breaks the rhythm.
+Consequence: work on the game thread stays well under 1 ms per real frame. A presentation slot longer than the display slot (11.11 ms on the OLED) breaks the rhythm.
+
+Goals and how they are measured: [GOALS.md](GOALS.md).

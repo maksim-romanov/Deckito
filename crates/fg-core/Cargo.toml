@@ -5,8 +5,5 @@ edition.workspace = true
 license.workspace = true
 version.workspace = true
 
-[dependencies]
-fg-gpu = { path = "../fg-gpu" }
-
 [lints]
 workspace = true

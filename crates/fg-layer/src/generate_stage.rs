@@ -138,7 +138,7 @@ pub(crate) unsafe fn generate_frame(
         let started = Instant::now();
         // SAFETY: the caller holds QUEUE_LOCK; the store, image and wait semaphore are live for this present.
         let generated = unsafe {
-            generator.as_mut().unwrap().generate(
+            generator.as_mut().expect("created above").generate(
                 &tools.device,
                 tools.timestamp_period,
                 queue,

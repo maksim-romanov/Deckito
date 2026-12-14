@@ -15,4 +15,4 @@ paths:
 - Function cognitive complexity within the Biome limit; split by meaning, never raise the limit to hide a function.
 - Every new file with logic has a vitest test next to it (`*.test.ts`); the plugin keeps coverage thresholds on `domain` and `application`.
 - Only export what another file imports (`knip` fails on dead exports). Unknown words go to `project-words.txt` (`cspell`).
-- Checks per package: `pnpm lint`, `pnpm typecheck` / `pnpm check`, `pnpm test`, `pnpm spell`, `pnpm knip`, `pnpm build`; `pnpm verify` runs the plugin's, `pnpm verify:all` the site's.
+- Checks: `AGENTS.md`.

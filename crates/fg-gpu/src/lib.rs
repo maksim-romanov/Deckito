@@ -18,10 +18,6 @@ const WORKGROUP: u32 = 8;
 /// Frames that can be generated from one input pair in a single recording.
 pub const MAX_SLOTS: usize = 5;
 
-/// Circles that always show the real frame (x, y as fractions of the width and height, radius
-/// as a fraction of the height; radius 0 = unused).
-pub const MAX_HOLD_CIRCLES: usize = 4;
-
 #[derive(Clone, Copy, Debug)]
 pub struct Config {
     pub edge_threshold: f32,
@@ -30,7 +26,9 @@ pub struct Config {
     pub far_tolerance: f32,
     pub consistency_low: f32,
     pub consistency_high: f32,
-    pub hud_threshold: f32,
+    /// Difference between the presented frame and the colour without HUD that still counts as the
+    /// game's post-processing and not as HUD.
+    pub hud_tolerance: f32,
     pub occlusion_low: f32,
     pub occlusion_high: f32,
     /// Where the corners start to hold the real frame, as the distance from the centre in
@@ -39,7 +37,6 @@ pub struct Config {
     /// 0 writes the generated frame; 1 flow, 2 hole kinds, 3 fallback weights, 4 and 5 the two
     /// warped taps, 6 the generated frame before the border, HUD and vignette steps.
     pub layer: i32,
-    pub hold_circles: [[f32; 3]; MAX_HOLD_CIRCLES],
     /// Runs only the first `passes` compute passes; for timing each pass in the benchmark.
     pub passes: usize,
 }
@@ -53,12 +50,11 @@ impl Default for Config {
             far_tolerance: 0.15,
             consistency_low: 0.03,
             consistency_high: 0.12,
-            hud_threshold: 0.05,
+            hud_tolerance: 0.03,
             occlusion_low: 0.10,
             occlusion_high: 0.30,
             vignette: 0.0,
             layer: 0,
-            hold_circles: [[0.0; 3]; MAX_HOLD_CIRCLES],
             passes: PASSES,
         }
     }
@@ -103,14 +99,12 @@ struct InterpolateParams {
     t: f32,
     consistency_low: f32,
     consistency_high: f32,
-    hud_threshold: f32,
+    hud_tolerance: f32,
     occlusion_low: f32,
     occlusion_high: f32,
     far_tolerance: f32,
     vignette: f32,
     layer: i32,
-    _padding: f32,
-    hold_circles: [[f32; 4]; MAX_HOLD_CIRCLES],
 }
 
 pub struct FrameGen {
@@ -586,14 +580,12 @@ impl FrameGen {
                 t: *t,
                 consistency_low: config.consistency_low,
                 consistency_high: config.consistency_high,
-                hud_threshold: config.hud_threshold,
+                hud_tolerance: config.hud_tolerance,
                 occlusion_low: config.occlusion_low,
                 occlusion_high: config.occlusion_high,
                 far_tolerance: config.far_tolerance,
                 vignette: config.vignette,
                 layer: config.layer,
-                _padding: 0.0,
-                hold_circles: config.hold_circles.map(|circle| [circle[0], circle[1], circle[2], 0.0]),
             };
             // SAFETY: recording state (caller contract); `bind` was called, so the slot's sets are written.
             unsafe { self.dispatch_pass(device, command_buffer, slot, 2, bytes_of(&interpolate)) };

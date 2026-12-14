@@ -42,7 +42,7 @@ class MirrorOptions(TypedDict, total=False):
     far_tolerance: float
     consistency_low: float
     consistency_high: float
-    hud_threshold: float
+    hud_tolerance: float
     occlusion_low: float
     occlusion_high: float
     vignette: float
