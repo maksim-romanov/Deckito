@@ -102,7 +102,10 @@ impl Generator {
 
     /// Generates on an idle lane, or returns `None` when every lane is still busy (`wait` is then
     /// untouched).
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Vulkan call context: device, queue, slots and timing travel together"
+    )]
     pub unsafe fn generate(
         &mut self,
         device: &ash::Device,
@@ -402,7 +405,10 @@ impl Lane {
 
     /// Records and submits generation of the frame between the two newest copies. The
     /// returned semaphore replaces `wait` as what the present must wait on.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Vulkan call context: device, queue, slots and timing travel together"
+    )]
     unsafe fn generate(
         &mut self,
         device: &ash::Device,

@@ -80,7 +80,7 @@ fn summarize(mut sorted: Vec<u32>) -> Option<Summary> {
         p50: at(0.50),
         p95: at(0.95),
         p99: at(0.99),
-        max: *sorted.last().unwrap(),
+        max: *sorted.last()?,
         over_16ms: sorted.iter().filter(|&&micros| micros > 16_000).count(),
         over_30ms: sorted.iter().filter(|&&micros| micros > 30_000).count(),
     })

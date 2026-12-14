@@ -1,5 +1,5 @@
 # lint current-count; the count may only go down (see .claude/hooks/lint-ratchet.sh)
-clippy::unwrap_used 6
+clippy::unwrap_used 0
 clippy::cast_possible_truncation 70
 clippy::cast_precision_loss 51
 clippy::cast_sign_loss 15
@@ -11,5 +11,5 @@ clippy::clone_on_ref_ptr 8
 clippy::needless_pass_by_value 4
 clippy::items_after_statements 3
 clippy::map_err_ignore 2
-clippy::allow_attributes 2
-clippy::allow_attributes_without_reason 2
+clippy::allow_attributes 0
+clippy::allow_attributes_without_reason 0

@@ -141,16 +141,26 @@ pub(crate) unsafe fn copy_inputs(
     let granted = if crate::record_session::RECORDER_ACTIVE.load(std::sync::atomic::Ordering::Relaxed) {
         // SAFETY: the caller's present info is valid for this call.
         let swapchain_image = unsafe { current_swapchain_image(&tools, info) };
-        crate::record_session::request(&mut lock().recording(), store.as_ref().unwrap().id, swapchain_image)
+        crate::record_session::request(
+            &mut lock().recording(),
+            store.as_ref().expect("the store was created or kept above").id,
+            swapchain_image,
+        )
     } else {
         None
     };
     // SAFETY: the caller's present info is valid for this call.
-    let overlay_target =
-        unsafe { overlay_image(&tools, store.as_mut().unwrap(), info, show_overlay && granted.is_none()) };
+    let overlay_target = unsafe {
+        overlay_image(
+            &tools,
+            store.as_mut().expect("the store was created or kept above"),
+            info,
+            show_overlay && granted.is_none(),
+        )
+    };
     // SAFETY: the caller holds QUEUE_LOCK; sources are live game images and waits are the present's own semaphores.
     let outcome = unsafe {
-        store.as_mut().unwrap().copy_frame(
+        store.as_mut().expect("the store was created or kept above").copy_frame(
             &tools.device,
             queue,
             &sources,

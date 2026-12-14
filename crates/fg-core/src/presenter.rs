@@ -97,7 +97,7 @@ impl<T: Send + 'static> Presenter<T> {
                     };
                     let now = Instant::now();
                     if queue.stopping || queue.draining || due <= now {
-                        let entry = queue.entries.pop().unwrap();
+                        let entry = queue.entries.pop().expect("the queue was just seen non-empty");
                         queue.running = true;
                         drop(queue);
                         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(entry.item)));
