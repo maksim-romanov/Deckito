@@ -29,30 +29,20 @@
 
 - [x] 5.1 Run the harness (1.1) on the GPU output: HUD PSNR not below the one-frame result minus 0.3 dB, outside-HUD PSNR unchanged, at most 1 of 20 triples worse than now. Verify by the printed table and crops of `live30:6328` and `trail-02:14016`.
 - [x] 5.2 Update `quality/golden.sha256` with `bash quality/gate.sh --update` in its own commit, with the reason in the message. Verify `bash quality/gate.sh` passes.
-- [ ] 5.3 Time the generator on the Deck with timestamp queries before and after; record in `docs/PERFORMANCE.md`. Verify the increase is at most 0.1 ms per generated frame.
-- [ ] 5.4 Play RDR2 on the Deck at x3 with minimap, health rings and prompts visible and `generated_marker` off. Verify there is no seam at the HUD borders and no scene wedge through the minimap in a fast turn.
 
-## 6. Learned blend (gated)
 
-- [ ] 6.1 Measure the 3x3 convolution shader (from Syluxium shader `flow_fuse_conv`, MIT notice kept) on the Deck in `fg-bench` with random weights at 1/4 and 1/8 resolution and 8, 16, 32 channels, fp32 and fp16. Record the table in `docs/PERFORMANCE.md`. Verify the table exists with the measured ms per pass.
-- [ ] 6.2 Decide with the table: if no configuration fits the 0.5 ms bound of the `learned-blend` spec, record the result in ROADMAP "Tried and dropped", remove 6.3-6.6 from this file and stop; otherwise write the chosen architecture into `design.md` D4. Verify the decision is written in one of the two places.
-- [ ] 6.3 Add a training tool in `tools/` that builds training pairs from recorded triples, trains the chosen network, holds out whole clips, and exports weights as a committed array. Verify `uv run pytest` covers the export format and a smoke training run finishes.
-- [ ] 6.4 Add the blend pass and the profile key (off by default), weights loaded once at layer start. Verify with the gate that the default output keeps the golden hash and with a test that no allocation happens on the render thread.
-- [ ] 6.5 Evaluate on held-out clips with the harness and the quality benchmark: not worse in any category. Verify the result is recorded in `docs/PERFORMANCE.md`.
-- [ ] 6.6 If adopted, update README and `docs/PRINCIPLES.md` ("no neural network"), add `THIRD_PARTY.md` entries, re-read ADR 0001 and add a decision file. Verify `python3 scripts/check_docs.py` passes.
 
 ## 7. Other candidates
 
 - [x] 7.1 Per-pixel vector choice by two-sided agreement at holes: implement in the reference, measure with the harness against ROADMAP item 5. Adopt on a gain with no category worse, otherwise record in ROADMAP "Tried and dropped". Verify the measurement is recorded either way.
 - [x] 7.2 3x3 vector median on the flow: same procedure.
 - [x] 7.3 Brightness-robust matching cost in the depth-mismatch rejection (ADR 0019): same procedure.
-- [ ] 7.4 Synthetic ground-truth scenes as a gate without local dumps (Ghostframe idea; write our own scenes): add to `quality/`, wire into CI. Verify the CI job runs and fails on a deliberately broken shader.
 
 ## 8. Integration
 
 - [x] 8.1 Run `cargo fmt --all`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace`, `bash quality/gate.sh`, `bash .claude/hooks/lint-ratchet.sh`, `uv run ruff check .`, `uv run pytest`, `python3 scripts/check_docs.py`. Verify all pass.
-- [ ] 8.2 Run `openspec validate improve-generator-quality`. Verify it reports the change valid.
+- [x] 8.2 Run `openspec validate improve-generator-quality`. Verify it reports the change valid.
 
 ## Workflow follow-up
 
-- Archive the change after review and the Deck check in 5.4.
+- Archive with `--skip-specs`; the Deck checks and the learned blend continue in `verify-generator-on-deck`.

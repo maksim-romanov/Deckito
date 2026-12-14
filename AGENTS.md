@@ -6,7 +6,7 @@ Implicit Vulkan layer loaded into a game process. Hot path = the game's render t
 
 | Task | Read | Run |
 |---|---|---|
-| A new feature or a behaviour change | `openspec/` (propose a change before coding; needs the `openspec` CLI, see `CONTRIBUTING.md`) | `openspec validate <change>` |
+| A new feature or a behaviour change | `openspec/` (propose a change before coding; CLI: `npx --yes @fission-ai/openspec`) | `openspec validate <change>` |
 | An experiment or a metric | `docs/GOALS.md`, `docs/BENCHMARKS.md`, `docs/PERCEPTION.md`, "Tried and dropped" in `docs/ROADMAP.md`, `quality/README.md` | `uv run fg-evaluate` (needs local dumps; `tools/deck/fetch-dumps.sh`) |
 | Measurements on the Deck | `docs/BENCHMARKS.md`, `docs/BUDGETS.md`, `docs/DIAGNOSTICS.md` | `tools/deck/measure-flips.sh`, `tools/deck/measure-rates.sh` |
 | A game or a profile | `docs/SETTINGS.md`, `docs/GOALS.md`, `docs/decisions/` | `cargo test -p fg-core` |

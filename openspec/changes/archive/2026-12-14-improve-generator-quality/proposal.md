@@ -9,7 +9,7 @@ The HUD is cut out of the generated frame by a hard colour threshold plus hand-p
 - The HUD is recomposed over the generated scene using a per-pixel transparency estimated from the presented frame and the game's colour without HUD. Measured on 20 recorded triples: HUD-area PSNR 20.44 → 21.45 dB with the same output outside the HUD.
 - **BREAKING**: `hold_circle` is removed (no measurable gain over the threshold: 20.48 vs 20.44 dB).
 - **BREAKING**: `hud_threshold` is replaced by `hud_tolerance` (the noise the game adds after the HUD-less copy); the meaning changes from a cut-off to a tolerance.
-- A learned blend (a small convolutional network that replaces hand thresholds when mixing the warped frames) is specified as optional, off by default, and gated on a measured cost and a measured gain. ROADMAP records an earlier learned correction that was dropped, so this starts with a cost measurement on the Deck, not with training.
+- A learned blend is specified in the follow-up change `verify-generator-on-deck`. ROADMAP records an earlier learned correction that was dropped, so this starts with a cost measurement on the Deck, not with training.
 - Other candidate improvements from the study (per-pixel vector choice by two-sided agreement, a vector median, a brightness-robust matching cost, synthetic ground-truth scenes for the quality gate) are evaluated one by one with the same harness and adopted only on a measured gain.
 
 ## Capabilities
@@ -17,11 +17,6 @@ The HUD is cut out of the generated frame by a hard colour threshold plus hand-p
 ### New Capabilities
 
 - `hud-compositing`: how the presented frame's HUD is placed over a generated frame, with no per-game regions.
-- `learned-blend`: the optional learned blend of warped frames: when it may be enabled, its cost bound and how it is trained and attributed.
-
-### Modified Capabilities
-
-- `game-profile`: `hold_circle` is no longer a key; `hud_tolerance` replaces `hud_threshold`.
 
 ## Impact
 

@@ -4,7 +4,7 @@ Deckito is an alpha for the Steam Deck: tested on one Deck OLED and one game (RD
 
 Open an issue first for anything bigger than a fix. For a game, send: the game and its graphics API, the SteamOS and Proton versions, the log and, if you can, a recording ([docs/DIAGNOSTICS.md](docs/DIAGNOSTICS.md)).
 
-A feature or a behaviour change is proposed with [OpenSpec](https://github.com/Fission-AI/OpenSpec) before the code: a folder in `openspec/changes/<name>/` with a proposal, a design, a task list and the changed requirements, archived when the work is done. Fixes need no proposal. The `openspec` command line needs Node 22.20 or newer: `npm install -g @fission-ai/openspec`.
+A feature or a behaviour change starts as an issue with the idea. The maintainer turns it into an OpenSpec proposal (`openspec/changes/<name>/`) before the code is written. Fixes need no proposal.
 
 ## First hour
 

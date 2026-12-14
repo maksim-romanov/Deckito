@@ -2,6 +2,8 @@
 
 Per game, in `~/.config/deck-framegen/profiles/<executable>.toml` (lowercase name without the extension, so `RDR2.exe` uses `rdr2.toml`), reloaded while the game runs. `DECKFG_PROFILE=<path>` picks a file explicitly. A process without a profile file runs with the layer off. A working example is `deploy/rdr2.toml` (overlay and marker on).
 
+A profile with an unknown key, an unknown `mode` or `logging` value, a boolean other than `true` or `false`, or a non-finite number is rejected: the layer stays off and the error is logged once. `#` comments (also after a value) and a leading byte order mark are ignored. An empty profile uses every default below.
+
 A profile holds settings only. It does not tell the layer where the game's depth and velocity buffers are; that search is built in and tuned on RDR2 (see [ARCHITECTURE.md](ARCHITECTURE.md#data-from-the-game)).
 
 | Key | Meaning |
