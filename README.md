@@ -3,7 +3,7 @@
 <h1>Deckito LFG</h1>
 
 <p>
-  Low-end Frame Generation for the Steam Deck.<br>
+  Low-end Frame Generation for the Steam Deck, built game by game.<br>
   Holds a target fps up to your screen's refresh rate (60 or 90 Hz), at the Steam Deck's native resolution.
 </p>
 
@@ -27,17 +27,22 @@
 
 ## What it is
 
-A Vulkan layer that inserts generated frames between the real ones on the Steam Deck. I built it for Red Dead Redemption 2 and played the game through with it. RDR2 is the only game tested so far, so treat it as an alpha.
+A Vulkan layer that inserts generated frames between the real ones on the Steam Deck, so a game that renders 30 fps is shown at 60 or 90. Every game gets its own profile, so each can be tuned further than a generator for all games allows, and anyone can add a game. I built it for Red Dead Redemption 2 and played the game through with it. RDR2 is the only game verified so far, so treat it as an alpha.
 
 See the result and every step of the algorithm in the [live demo](https://maksim-romanov.github.io/Deckito-LFG/): a before / after player and a layer-by-layer view of one generated frame.
 
 - **How it generates.** Compute shaders on the GPU. They take the depth and motion vectors the game already renders, move each pixel along its motion vector (nearest surface wins), fill the holes and fall back to the real picture where unsure. No neural network, no upscaler, native Steam Deck resolution.
 - **Cost.** About 1.9 ms of GPU time per generated frame on the Deck OLED (3.7 ms for two). Details: [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 - **Modes.** Auto holds a target fps up to the screen refresh rate (60 or 90 Hz) by choosing no generation, ×2 or ×3; fixed ×2, ×3, or up to ×5 by `generated_frames` in the profile.
-- **Which games.** Vulkan and DX12 games that support FSR or DLSS, since those render the depth and motion vectors Deckito reads. DX12 runs through VKD3D-Proton, which ships inside Proton (tested Proton: GE-Proton 11). Only the Vulkan path of RDR2 is verified. Other games may need changes to the buffer search.
+- **Which games.** The profile mechanism is for any game; verified games are in the table below. Vulkan and DX12 games that support FSR or DLSS, since those render the depth and motion vectors Deckito reads. DX12 runs through VKD3D-Proton, which ships inside Proton (tested Proton: GE-Proton 11). Only the Vulkan path of RDR2 is verified. Other games may need changes to the buffer search.
 - **Decky Loader plugin.** Per-game on/off, Auto with a target fps, manual ×2 and ×3. Frame rates are shown by the overlay.
 
-Principles (speed, weak hardware, few artifacts): [docs/PRINCIPLES.md](docs/PRINCIPLES.md).
+| Game | Status |
+|---|---|
+| Red Dead Redemption 2 | verified on Deck OLED, native Vulkan |
+| your game | wanted: see [docs/GOALS.md](docs/GOALS.md) |
+
+Goals and how they are measured: [docs/GOALS.md](docs/GOALS.md). Principles (speed, weak hardware, few artifacts): [docs/PRINCIPLES.md](docs/PRINCIPLES.md).
 
 ## Install
 

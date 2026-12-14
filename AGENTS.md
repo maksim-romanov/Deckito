@@ -7,6 +7,10 @@ Implicit Vulkan layer loaded into a game process. Hot path = the game's render t
 | Task | Read | Run |
 |---|---|---|
 | A new feature or a behaviour change | `openspec/` (propose a change before coding; needs the `openspec` CLI, see `CONTRIBUTING.md`) | `openspec validate <change>` |
+| An experiment or a metric | `docs/GOALS.md`, `docs/BENCHMARKS.md`, `docs/PERCEPTION.md`, "Tried and dropped" in `docs/ROADMAP.md`, `quality/README.md` | `uv run fg-evaluate` (needs local dumps; `tools/deck/fetch-dumps.sh`) |
+| Measurements on the Deck | `docs/BENCHMARKS.md`, `docs/BUDGETS.md`, `docs/DIAGNOSTICS.md` | `tools/deck/measure-flips.sh`, `tools/deck/measure-rates.sh` |
+| A game or a profile | `docs/SETTINGS.md`, `docs/GOALS.md`, `docs/decisions/` | `cargo test -p fg-core` |
+| A decision | `docs/decisions/README.md` (add a file, update the table) | `python3 scripts/check_docs.py` |
 | Any change | `docs/PRINCIPLES.md`, `docs/CODE_STYLE.md`, `docs/GLOSSARY.md` | the checks below |
 | Layer or presenting | `docs/ARCHITECTURE.md` (code map), `crates/fg-layer/AGENTS.md`, `.claude/rules/rust-unsafe-ffi.md` | `cargo test --workspace`, `bash quality/gate.sh` |
 | Shader or generator output | `crates/fg-gpu/AGENTS.md`, `docs/decisions/` | `bash quality/gate.sh` |
@@ -31,10 +35,10 @@ Implicit Vulkan layer loaded into a game process. Hot path = the game's render t
 ## Hard rules
 
 - English only in code, comments, docs, commits. Commit messages: short, human, no AI attribution.
+- Never commit or push unless asked. A deliberate change of `quality/golden.sha256` goes in its own commit with the reason.
 - Names are full words (`device`, not `dev`); no abbreviations except Vulkan spec names.
 - Code reads without comments: rename, extract, use an enum or a const first. Comment rules: `.claude/rules/comments.md`. Every `unsafe` block has a `// SAFETY:` comment naming the invariant.
-- No `unwrap()` outside tests; `expect("...")` only for a violated invariant. Never panic across an `extern "system"` entry point.
-- `#[expect(lint, reason = "...")]`, never bare `#[allow]`.
+- `expect("...")` only for a violated invariant (`unwrap` and bare `#[allow]` are denied by lints). Never panic across an `extern "system"` entry point.
 - Booleans that travel together become an enum or a struct; a function with more than 7 parameters takes a struct.
 - Delete dead code and unused imports in the same change. No compatibility stubs.
 - New global state needs a reason; prefer a context struct passed in. Statics only at the C entry points.

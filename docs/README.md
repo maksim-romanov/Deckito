@@ -16,12 +16,15 @@ Where a document disagrees with the code or the top-level README, the code and R
 
 | Doc | Content |
 |---|---|
-| [ARCHITECTURE.md](ARCHITECTURE.md) | how the generator and the layer work, and where each part lives |
-| [decisions/](decisions/README.md) | one file per decision: what, why, when to revisit |
-| [PRINCIPLES.md](PRINCIPLES.md) | priorities and rules every change follows |
-| [GLOSSARY.md](GLOSSARY.md) | project terms |
+| [GOALS.md](GOALS.md) | goals and how each is measured |
 | [ROADMAP.md](ROADMAP.md) | status, next steps, ideas tried and dropped |
-| [BUDGETS.md](BUDGETS.md) | resource budgets and measured values |
+| [PRINCIPLES.md](PRINCIPLES.md) | priorities and rules every change follows |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | how the generator and the layer work, and where each part lives |
+| [BENCHMARKS.md](BENCHMARKS.md) | axes, ground truth, rules for trustworthy measurements, from idea to decision |
+| [PERCEPTION.md](PERCEPTION.md) | how a player sees generated frames: hypotheses and how we test them |
+| [BUDGETS.md](BUDGETS.md) | resource targets |
+| [decisions/](decisions/README.md) | one file per decision: what, why, when to revisit |
+| [GLOSSARY.md](GLOSSARY.md) | project terms |
 
 ## Work on it
 

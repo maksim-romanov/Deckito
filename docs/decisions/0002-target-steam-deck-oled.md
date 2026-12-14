@@ -1,6 +1,6 @@
 # 0002. Target the Steam Deck OLED only
 
-Status: Accepted
+Status: Superseded by [0027](0027-target-steam-deck-for-many-games.md)
 
 ## Decision
 

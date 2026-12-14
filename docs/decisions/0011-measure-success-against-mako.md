@@ -1,6 +1,6 @@
 # 0011. Measure success against MAKO
 
-Status: Accepted
+Status: Superseded by [0027](0027-target-steam-deck-for-many-games.md)
 
 ## Decision
 
