@@ -1,0 +1,228 @@
+---
+const repository = "https://github.com/maksim-romanov/Deckito-LFG";
+---
+<section id="about" class="screen about" aria-labelledby="about-headline">
+  <div class="screen-inner">
+    <header class="about-head">
+      <p class="eyebrow accent">About</p>
+      <h2 id="about-headline">Free frame generation for the Steam Deck</h2>
+      <p class="about-lead">
+        Deckito (Low-end Frame Generation) is an open-source Vulkan layer. It inserts generated frames between the
+        real ones, so a game that renders 30 fps is shown at 60 or 90 fps at the native resolution. Each game gets its
+        own profile.
+      </p>
+    </header>
+
+    <ul class="stats">
+      <li>
+        <strong class="stat-real">30 → 90 fps</strong>
+        <span>A 30 fps game shown at 60 or 90 fps, native 1280×800.</span>
+      </li>
+      <li>
+        <strong class="stat-generated">≈1.9 ms</strong>
+        <span>GPU time per generated frame on the Steam Deck OLED.</span>
+      </li>
+      <li>
+        <strong>RDR2</strong>
+        <span>Tested with Red Dead Redemption 2 on the Steam Deck OLED.</span>
+      </li>
+    </ul>
+
+    <h3 class="about-subhead">Features</h3>
+    <ul class="cards">
+      <li><h4>Native resolution</h4><p>No upscaler. The picture stays at the Steam Deck's native 1280×800.</p></li>
+      <li><h4>Per-game profiles</h4><p>Each game is tuned on its own, so it can go further than a generator for all games.</p></li>
+      <li><h4>Auto mode</h4><p>Holds a target fps up to the screen refresh rate by choosing no generation, ×2 or ×3.</p></li>
+      <li><h4>Decky Loader plugin</h4><p>Per-game on and off, a target fps and manual ×2 and ×3 from the Steam Deck menu.</p></li>
+      <li><h4>Depth and motion vectors</h4><p>Uses what the game already renders. No neural network.</p></li>
+      <li><h4>Open source</h4><p>MIT licensed and free. The source, settings and measurements are in the repository.</p></li>
+    </ul>
+
+    <h3 class="about-subhead">Questions</h3>
+    <div class="faq">
+      <details>
+        <summary>Which games does it work with?</summary>
+        <p>Deckito is tested with Red Dead Redemption 2. Vulkan and DX12 games that support FSR or DLSS render the depth and motion vectors it reads, and each game gets its own profile.</p>
+      </details>
+      <details>
+        <summary>How does it generate frames?</summary>
+        <p>Compute shaders on the GPU take the depth and motion vectors the game already renders, move each pixel along its motion vector, fill the holes and fall back to the real picture where unsure. No neural network, no upscaler.</p>
+      </details>
+      <details>
+        <summary>How do I install or remove it?</summary>
+        <p>Run the install script from the <a href={`${repository}#install`}>README</a> in Desktop Mode. Uninstall and troubleshooting are in the <a href={`${repository}/blob/main/docs/INSTALL.md`}>install guide</a>. Do not enable it for games with anti-cheat or online modes.</p>
+      </details>
+    </div>
+
+    <p class="about-links">
+      <a class="pill pill-accent" href={`${repository}#install`}>Install</a>
+      <a class="pill" href={`${repository}/releases/latest`}>Latest release</a>
+      <a class="pill" href={repository}>Source on GitHub</a>
+      <a class="pill" href={`${repository}/issues/new/choose`}>Report a problem</a>
+    </p>
+  </div>
+</section>
+
+<style>
+  .screen.about {
+    height: auto;
+    min-height: 100dvh;
+    contain: none;
+  }
+
+  .about .screen-inner {
+    gap: 28px;
+    padding-block: 32px 56px;
+  }
+
+  .about-head h2 {
+    max-width: 18ch;
+    margin: 0 0 14px;
+    font-size: clamp(32px, 5vw, 56px);
+  }
+
+  .about-lead {
+    max-width: 62ch;
+    margin: 0;
+    color: var(--soft);
+    font-size: 17px;
+  }
+
+  .about ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 14px;
+  }
+
+  .stats li {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 22px;
+    border: 1px solid var(--hair);
+    border-radius: var(--radius);
+    background: var(--panel);
+  }
+
+  .stats strong {
+    font: 650 clamp(28px, 3.4vw, 40px) / 1.1 var(--sans);
+    letter-spacing: -0.03em;
+  }
+
+  .stat-real {
+    color: var(--real);
+  }
+
+  .stat-generated {
+    color: var(--generated);
+  }
+
+  .stats span {
+    color: var(--soft);
+    font-size: 14px;
+  }
+
+  .about-subhead {
+    margin: 12px 0 -10px;
+    font: 600 12px / 1.4 var(--sans);
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--soft);
+  }
+
+  .cards {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 14px;
+  }
+
+  .cards li {
+    padding: 18px 20px;
+    border: 1px solid var(--hair);
+    border-radius: 16px;
+    background: var(--panel);
+  }
+
+  .cards h4 {
+    margin: 0 0 6px;
+    font-size: 15px;
+  }
+
+  .cards p {
+    margin: 0;
+    color: var(--soft);
+    font-size: 14px;
+  }
+
+  .faq details {
+    border-top: 1px solid var(--hair);
+  }
+
+  .faq details:last-child {
+    border-bottom: 1px solid var(--hair);
+  }
+
+  .faq summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 16px 0;
+    font-weight: 600;
+    cursor: pointer;
+    list-style: none;
+  }
+
+  .faq summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .faq summary::after {
+    content: "+";
+    color: var(--generated);
+    font: 400 22px / 1 var(--mono);
+  }
+
+  .faq details[open] summary::after {
+    content: "−";
+  }
+
+  .faq details p {
+    max-width: 70ch;
+    margin: 0 0 16px;
+    color: var(--soft);
+  }
+
+  .about a:not(.pill) {
+    color: var(--real);
+  }
+
+  .about-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin: 4px 0 0;
+  }
+
+  .about-links .pill {
+    text-decoration: none;
+    color: var(--ink);
+  }
+
+  .about-links .pill-accent {
+    color: #1a0d06;
+  }
+
+  @media (max-width: 900px) {
+    .stats,
+    .cards {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>

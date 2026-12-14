@@ -1,4 +1,5 @@
 ---
+import About from "../components/About.astro";
 import ComparePlayer from "../components/ComparePlayer.astro";
 import LayerStack from "../components/LayerStack.astro";
 import { sceneCatalog } from "../data/scenes";
@@ -6,7 +7,7 @@ import Base from "../layouts/Base.astro";
 
 const base = import.meta.env.BASE_URL.replace(/\/$/, "");
 const catalog = sceneCatalog(base);
-const title = "Deckito LFG: low-end frame generation for the Steam Deck, 60 or 90 fps";
+const title = "Deckito: low-end frame generation for the Steam Deck, 60 or 90 fps";
 const description =
   "Vulkan frame generation layer for the Steam Deck. Uses the game's depth and motion vectors to output up to 60 or 90 Hz at native resolution. Compare real and generated frames side by side.";
 const canonical = new URL(`${base}/`, Astro.site).href;
@@ -15,19 +16,23 @@ const structuredData = JSON.stringify({
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
   name: "Deckito",
+  alternateName: "Deckito LFG",
   applicationCategory: "GameApplication",
   operatingSystem: "SteamOS",
   description,
   url: canonical,
   image: preview,
   license: "https://opensource.org/licenses/MIT",
-  codeRepository: "https://github.com/maksim-romanov/Deckito-LFG",
+  sameAs: "https://github.com/maksim-romanov/Deckito-LFG",
+  downloadUrl: "https://github.com/maksim-romanov/Deckito-LFG/releases/latest",
+  author: { "@type": "Person", name: "maksim-romanov", url: "https://github.com/maksim-romanov" },
   keywords: "Steam Deck, Steam Deck OLED, SteamOS, frame generation, frame interpolation, Vulkan layer, RDR2, Red Dead Redemption 2, 60 fps, 90 fps, Decky Loader, gamescope",
   offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
 });
 const screens = [
   { id: "compare", label: "Compare" },
   { id: "layers", label: "Layers" },
+  { id: "about", label: "About" },
 ];
 ---
 <Base
@@ -39,16 +44,19 @@ const screens = [
   <Fragment slot="head">
     <link rel="canonical" href={canonical} />
     <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Deckito" />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
     <meta property="og:url" content={canonical} />
     <meta property="og:image" content={preview} />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Red Dead Redemption 2: a rider on a dusty street in front of a drugstore and a sheriff's office" />
     <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content={title} />
+    <meta name="twitter:description" content={description} />
     <meta name="twitter:image" content={preview} />
     <meta name="theme-color" content="#0b0c0e" />
-    <meta name="keywords" content="Steam Deck, Steam Deck OLED, SteamOS, frame generation, frame interpolation, Vulkan layer, Red Dead Redemption 2, RDR2, 60 fps, 90 fps, Decky Loader, gamescope" />
     <script type="application/ld+json" is:inline set:html={structuredData} />
     <link rel="icon" href={`${base}/favicon.svg`} type="image/svg+xml" />
     <link rel="preload" as="image" href={catalog.poster} fetchpriority="high" />
@@ -56,4 +64,5 @@ const screens = [
   </Fragment>
   <ComparePlayer poster={catalog.poster} />
   <LayerStack />
+  <About />
 </Base>

@@ -11,3 +11,5 @@ gamescope
 wght
 lede
 oled
+DLSS
+maksim
