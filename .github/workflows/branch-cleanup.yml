@@ -1,0 +1,63 @@
+name: branch-cleanup
+on:
+  schedule:
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: List the branches to delete without deleting them
+        type: boolean
+        default: true
+
+permissions: {}
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      OWNER: ${{ github.repository_owner }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || 'false' }}
+      STALE_DAYS: "30"
+    steps:
+      - name: Delete branches whose pull request is done or that nobody touched
+        run: |
+          cutoff=$(date -u -d "$STALE_DAYS days ago" +%s)
+          {
+            echo "| Branch | Decision |"
+            echo "|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+          gh api "repos/$REPO/branches" --paginate --jq '.[] | select(.protected | not) | .name' | while read -r branch; do
+            [ "$branch" = "$DEFAULT_BRANCH" ] && continue
+            encoded=$(jq -rn --arg name "$branch" '$name | @uri')
+            head_sha=$(gh api "repos/$REPO/branches/$encoded" --jq .commit.sha)
+            committed=$(gh api "repos/$REPO/branches/$encoded" --jq .commit.commit.committer.date)
+            open_pulls=$(gh api "repos/$REPO/pulls?state=open&head=$OWNER:$encoded" --jq length)
+            finished_head=$(gh api "repos/$REPO/pulls?state=closed&head=$OWNER:$encoded&sort=updated&direction=desc&per_page=1" --jq '.[0].head.sha // empty')
+            if [ "$open_pulls" != "0" ]; then
+              decision="keep: open pull request"
+            elif [ -n "$finished_head" ] && [ "$finished_head" = "$head_sha" ]; then
+              decision="delete: pull request closed or merged, no newer commits"
+            elif [ -n "$finished_head" ]; then
+              decision="keep: commits after the closed pull request"
+            elif [ "$(date -u -d "$committed" +%s)" -lt "$cutoff" ]; then
+              decision="delete: no pull request and no commits for $STALE_DAYS days"
+            else
+              decision="keep: recent, no pull request"
+            fi
+            case "$decision" in
+              delete*)
+                if [ "$DRY_RUN" = "true" ]; then
+                  decision="$decision (dry run)"
+                else
+                  gh api -X DELETE "repos/$REPO/git/refs/heads/$branch"
+                fi
+                ;;
+            esac
+            echo "| \`$branch\` | $decision |" >> "$GITHUB_STEP_SUMMARY"
+          done
