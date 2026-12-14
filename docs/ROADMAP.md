@@ -35,8 +35,7 @@ Benchmarks come before heavy experiments and before a second game: every later d
 ### Quality (goal 3)
 
 1. **Seams along the borders of filled areas** when the camera turns; velocity candidates chosen by agreement between frames.
-2. Learned blend, a tiny convolutional network: OpenSpec change `verify-generator-on-deck`, gated on a Deck measurement.
-3. Extrapolation from the game's velocity and depth, gated as in [BENCHMARKS.md](BENCHMARKS.md).
+2. Extrapolation from the game's velocity and depth, gated as in [BENCHMARKS.md](BENCHMARKS.md).
 
 ### Games (goal 2)
 

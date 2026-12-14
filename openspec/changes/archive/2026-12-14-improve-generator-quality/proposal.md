@@ -9,7 +9,6 @@ The HUD is cut out of the generated frame by a hard colour threshold plus hand-p
 - The HUD is recomposed over the generated scene using a per-pixel transparency estimated from the presented frame and the game's colour without HUD. Measured on 20 recorded triples: HUD-area PSNR 20.44 → 21.45 dB with the same output outside the HUD.
 - **BREAKING**: `hold_circle` is removed (no measurable gain over the threshold: 20.48 vs 20.44 dB).
 - **BREAKING**: `hud_threshold` is replaced by `hud_tolerance` (the noise the game adds after the HUD-less copy); the meaning changes from a cut-off to a tolerance.
-- A learned blend is specified in the follow-up change `verify-generator-on-deck`. ROADMAP records an earlier learned correction that was dropped, so this starts with a cost measurement on the Deck, not with training.
 - Other candidate improvements from the study (per-pixel vector choice by two-sided agreement, a vector median, a brightness-robust matching cost, synthetic ground-truth scenes for the quality gate) are evaluated one by one with the same harness and adopted only on a measured gain.
 
 ## Capabilities
@@ -24,4 +23,3 @@ The HUD is cut out of the generated frame by a hard colour threshold plus hand-p
 - Python reference in `reference/` and the quality tooling in `quality/` (a new HUD evaluation on triples of consecutive frames).
 - `quality/golden.sha256` changes in its own commit.
 - Docs: `docs/SETTINGS.md`, `ARCHITECTURE.md`, `GLOSSARY.md`, `deploy/rdr2.toml`; ADR 0025 supersedes ADR 0020.
-- If the learned blend is adopted: README and `docs/PRINCIPLES.md` ("no neural network"), `THIRD_PARTY.md` and ADR 0001 for any borrowed MIT code.

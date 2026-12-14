@@ -45,4 +45,4 @@
 
 ## Workflow follow-up
 
-- Archive with `--skip-specs`; the Deck checks and the learned blend continue in `verify-generator-on-deck`.
+- Archive with `--skip-specs`; the Deck checks continue in a follow-up change.

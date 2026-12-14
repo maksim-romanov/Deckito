@@ -10,7 +10,7 @@ Constraints: the render thread never blocks or allocates; one Deck, one game; no
 
 **Goals:**
 - Replace the threshold and the circles with one per-pixel composition that needs no regions.
-- Put a measured gate (triples of consecutive real frames) in front of every quality change in this branch, including the learned blend.
+- Put a measured gate (triples of consecutive real frames) in front of every quality change in this branch.
 
 **Non-Goals:**
 - Moving or animated HUD: it is taken from the current frame, as now.
@@ -45,15 +45,7 @@ Transparency from one frame lets the generator's own errors show through a trans
 
 `fg-hud` (`quality/src/fgquality/hud.py`) reuses the existing triplets, the composed velocity and `BenchRunner`. The pure generated scene comes from `fg-bench` with the colour without HUD passed as the presented frame, so every variant starts from the same scene; the earlier behaviour is emulated in numpy and checked against the bench output. Every later task in this branch reports against it. Known limit: PSNR does not see seams, so crops are inspected too.
 
-### D4. Learned blend: measure cost first
-
-Syluxium Motion (MIT) has a 48 000-weight network of 3x3 convolutions at quarter resolution that outputs a softmax over (warp A, warp B, generated) plus a small correction. Its weights were trained on their motion output and do not transfer to our scatter-based frames. Its cost on a 7700 XT is 1.5-2 ms; scaled to the Deck this is several ms by estimate, far above the 0.5 ms bound in the spec. ROADMAP lists "optical flow from the picture, learned correction" as tried and dropped because training did not generalise.
-
-Order of work: (1) measure the convolution shader on the Deck with random weights at several sizes and channel counts in `fg-bench`; (2) pick the smallest architecture that fits 0.5 ms: a per-pixel network of a few hundred weights on features the shader already computes (depth mismatch, flow disagreement, hole kind, warp error), or a shrunk convolution (1/8 resolution, 8-16 channels, fp16, only on flagged pixels); (3) train on our recordings with held-out clips; (4) adopt only through the spec's gates. If step 1 or 3 fails the gate, the result goes to ROADMAP "Tried and dropped" and the requirement set stays as the contract for a later attempt.
-
-Alternatives: use the Syluxium weights as they are (rejected: wrong input distribution); a network that generates the frame (rejected: cost, and ADR 0015).
-
-### D5. Other candidates, each behind the harness
+### D4. Other candidates, each behind the harness
 
 | Candidate | Source | Targets |
 |---|---|---|
@@ -70,12 +62,11 @@ A candidate is adopted only if the harness shows a gain with no category worse; 
 - [Game post-processing above `hud_tolerance` marks scene pixels as HUD] → tolerance is a profile key; the harness reports the outside-HUD error and it stayed equal to the baseline.
 - [Generator errors show through translucent HUD] → D2 cap, one loss of 20 triples.
 - [Removing `hold_circle` breaks existing profiles] → strict parsing rejects the key loudly; `deploy/rdr2.toml` is updated; one shipped profile.
-- [The convolution network does not fit the budget or does not generalise] → gated by spec; cost measured before any training.
 - [Borrowed code] → MIT notice kept, `THIRD_PARTY.md`, ADR 0001 re-read.
 
 ## Migration Plan
 
-Single branch `feat/generator-quality`. The golden hash changes in its own commit with the reason. The learned blend and the other candidates land as separate commits behind their own gates and can be dropped without touching the HUD work. Rollback: revert the branch; profiles with `hold_circle` work again.
+Single branch `feat/generator-quality`. The golden hash changes in its own commit with the reason. The other candidates land as separate commits behind their own gates and can be dropped without touching the HUD work. Rollback: revert the branch; profiles with `hold_circle` work again.
 
 ## Measured candidates (reference mirror, 20 pairs, `fg-evaluate`, tol_band relative to the current generator)
 
