@@ -55,4 +55,4 @@ Needs numpy and Pillow with AVIF and WebP support. Re-render it only when the pi
 
 ## Deck tools
 
-`tools/deck/` has helper scripts that run against a Deck over `ssh deck` (screenshots, input, flip and rate measurements, game restart).
+`tools/deck/` has helper scripts that run against a Deck over `ssh deck` (input, flip and rate measurements, logs, dumps).

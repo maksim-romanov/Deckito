@@ -41,7 +41,7 @@ unfixable = ["T201", "F841", "ERA001"]
 "quality/**" = ["T201"]
 # missing-docstring rules (D101-D107) apply to the package APIs only; scripts, tools and the Decky entry point have no importers (the Decky loader calls main.py)
 "{scripts,tools}/**" = ["D101", "D102", "D103", "D104", "D105", "D106", "D107"]
-"reference/src/fgref/{clip_lab,edge_experiments,gpu_match,lab,lavapipe_match,triplet_eval,variants_eval}.py" = ["T201"]
+"reference/src/fgref/{gpu_match,lavapipe_match}.py" = ["T201"]
 
 [lint.pydocstyle]
 convention = "google"
