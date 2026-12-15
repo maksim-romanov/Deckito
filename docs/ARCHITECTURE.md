@@ -40,6 +40,8 @@ For every moment `t` between the frames (1/3 and 2/3 at ×3) there are three pas
    - fall back to the nearest real frame when colour (compared after brightness matching, [decision 0026](decisions/0026-compare-taps-after-brightness-matching.md)) and depth disagree, fade out near screen borders;
    - the HUD of the real frame is composed over the result: opaque elements as they are, translucent ones over the moving scene.
 
+With `learned_blend` set the third pass is replaced by four stages (`blend.rs`, [training](../training/README.md)): interpolation writes the generated frame, the flow and a 19-value feature vector per 8 x 8 cell (the workgroup is the cell, reduced in shared memory); three 3x3 convolutions (16, 16 and 3 channels, `blend_conv.comp`) run on the cell grid; `blend_apply.comp` upsamples the three logits bilinearly, takes a softmax and weighs the previous tap, the current tap and the generated frame per pixel, then runs the shared border, vignette and HUD steps (`tail.glsl`). The weights file is read when the generator is created; the frame size must be a multiple of 8. Without the key nothing of this runs and the output is unchanged.
+
 Generation runs on two lanes (`generate.rs`): each owns its command buffers, fences, outputs and `FrameGen`. A frame uses the next idle lane; the game thread never waits for GPU work of an earlier frame, and with both lanes busy the frame goes out without generated frames (`generation-skipped` in `layer.log`). The store copy starts with an `ALL_COMMANDS` barrier, so overwriting a slot waits on the GPU for generation that still reads it.
 
 ## Layer (`crates/fg-layer`)

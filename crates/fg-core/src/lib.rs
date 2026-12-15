@@ -7,6 +7,7 @@ pub mod even;
 pub mod fill;
 #[cfg(test)]
 mod fill_study;
+pub mod frame_clock;
 pub mod guard;
 pub mod limiter;
 pub mod overlay;

@@ -4,8 +4,19 @@
 //! current frame, the game's velocity and the presented frame, and writes the frame at time
 //! `t` into an output image, so the benchmark runner and the layer can both drive it.
 
+mod blend;
+mod blend_weights;
+mod resources;
+
 use ash::vk;
+use blend::Blend;
+use resources::{
+    binding, buffer_info, bytes_of, compute_barrier, describe, dispatch, write, write_buffer, Placement, StorageBuffer,
+    StorageImage,
+};
 use std::io::Cursor;
+
+pub use blend_weights::BlendWeights;
 
 const SCATTER_SPIRV: &[u8] = include_bytes!("../shaders/scatter.spv");
 const RESOLVE_SPIRV: &[u8] = include_bytes!("../shaders/resolve.spv");
@@ -39,6 +50,9 @@ pub struct Config {
     pub layer: i32,
     /// Runs only the first `passes` compute passes; for timing each pass in the benchmark.
     pub passes: usize,
+    /// With the learned blend: runs only the first `blend_stages` of its five stages (interpolation, three
+    /// convolutions, apply); for timing each stage in the benchmark.
+    pub blend_stages: usize,
 }
 
 impl Default for Config {
@@ -56,6 +70,7 @@ impl Default for Config {
             vignette: 0.0,
             layer: 0,
             passes: PASSES,
+            blend_stages: blend::STAGE_COUNT,
         }
     }
 }
@@ -116,93 +131,15 @@ pub struct FrameGen {
     pipelines: [vk::Pipeline; PASSES],
     pool: vk::DescriptorPool,
     slots: Vec<Slot>,
+    blend: Option<Blend>,
 }
 
 /// Everything one generated frame needs of its own: scatter keys, the resolved flow image and
 /// the descriptor sets that bind them.
 struct Slot {
     sets: [vk::DescriptorSet; PASSES],
-    key_buffer: vk::Buffer,
-    key_memory: vk::DeviceMemory,
-    resolved_image: vk::Image,
-    resolved_memory: vk::DeviceMemory,
-    resolved_view: vk::ImageView,
-}
-
-fn binding<'a>(
-    index: u32,
-    kind: vk::DescriptorType,
-    samplers: Option<&'a [vk::Sampler]>,
-) -> vk::DescriptorSetLayoutBinding<'a> {
-    let mut binding = vk::DescriptorSetLayoutBinding::default()
-        .binding(index)
-        .descriptor_type(kind)
-        .descriptor_count(1)
-        .stage_flags(vk::ShaderStageFlags::COMPUTE);
-    if let Some(samplers) = samplers {
-        binding = binding.immutable_samplers(&samplers[index as usize..index as usize + 1]);
-    }
-    binding
-}
-
-fn write<'a>(
-    set: vk::DescriptorSet,
-    binding: u32,
-    kind: vk::DescriptorType,
-    info: &'a [vk::DescriptorImageInfo],
-) -> vk::WriteDescriptorSet<'a> {
-    vk::WriteDescriptorSet::default()
-        .dst_set(set)
-        .dst_binding(binding)
-        .descriptor_type(kind)
-        .image_info(info)
-}
-
-fn write_buffer<'a>(
-    set: vk::DescriptorSet,
-    binding: u32,
-    info: &'a [vk::DescriptorBufferInfo],
-) -> vk::WriteDescriptorSet<'a> {
-    vk::WriteDescriptorSet::default()
-        .dst_set(set)
-        .dst_binding(binding)
-        .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
-        .buffer_info(info)
-}
-
-fn describe(error: vk::Result) -> String {
-    format!("{error:?}")
-}
-
-fn bytes_of<T: Copy>(value: &T) -> &[u8] {
-    // SAFETY: the pointer comes from a live `&T`, so it is valid for `size_of::<T>()` bytes for the
-    // lifetime of the borrow; `T: Copy` params are plain data and u8 has alignment 1.
-    unsafe { std::slice::from_raw_parts(std::ptr::from_ref::<T>(value).cast::<u8>(), std::mem::size_of::<T>()) }
-}
-
-unsafe fn allocate_device_local(
-    device: &ash::Device,
-    memory_properties: &vk::PhysicalDeviceMemoryProperties,
-    requirements: vk::MemoryRequirements,
-) -> Result<vk::DeviceMemory, String> {
-    let memory_type = (0..memory_properties.memory_type_count)
-        .find(|&candidate| {
-            requirements.memory_type_bits & (1 << candidate) != 0
-                && memory_properties.memory_types[candidate as usize]
-                    .property_flags
-                    .contains(vk::MemoryPropertyFlags::DEVICE_LOCAL)
-        })
-        .ok_or("no device local memory")?;
-    // SAFETY: `device` is live (caller contract) and `memory_type` is an index from its memory properties.
-    unsafe {
-        device.allocate_memory(
-            &vk::MemoryAllocateInfo::default()
-                .allocation_size(requirements.size)
-                .memory_type_index(memory_type),
-            None,
-        )
-    }
-    .map_err(describe)
+    key_buffer: StorageBuffer,
+    resolved: StorageImage,
 }
 
 unsafe fn create_slot(
@@ -211,75 +148,30 @@ unsafe fn create_slot(
     extent: vk::Extent2D,
     sets: [vk::DescriptorSet; PASSES],
 ) -> Result<Slot, String> {
-    // SAFETY: `device` is live (caller contract); the create info is a valid local.
+    // SAFETY: `device` and `memory_properties` belong to the same live device (caller contract).
     let key_buffer = unsafe {
-        device.create_buffer(
-            &vk::BufferCreateInfo::default()
-                .size(u64::from(extent.width) * u64::from(extent.height) * 4)
-                .usage(vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST)
-                .sharing_mode(vk::SharingMode::EXCLUSIVE),
-            None,
+        StorageBuffer::create(
+            device,
+            memory_properties,
+            u64::from(extent.width) * u64::from(extent.height) * 4,
+            vk::BufferUsageFlags::TRANSFER_DST,
+            Placement::DeviceLocal,
         )
-    }
-    .map_err(describe)?;
-    // SAFETY: `key_buffer` was just created from `device`.
-    let key_requirements = unsafe { device.get_buffer_memory_requirements(key_buffer) };
-    // SAFETY: `device` and `memory_properties` belong to the same live device.
-    let key_memory = unsafe { allocate_device_local(device, memory_properties, key_requirements) }?;
-    // SAFETY: the buffer is unbound and `key_memory` was allocated to its requirements.
-    unsafe { device.bind_buffer_memory(key_buffer, key_memory, 0) }.map_err(describe)?;
-
-    // SAFETY: `device` is live; the create info is a valid local.
-    let resolved_image = unsafe {
-        device.create_image(
-            &vk::ImageCreateInfo::default()
-                .image_type(vk::ImageType::TYPE_2D)
-                .format(vk::Format::R32G32_UINT)
-                .extent(vk::Extent3D {
-                    width: extent.width,
-                    height: extent.height,
-                    depth: 1,
-                })
-                .mip_levels(1)
-                .array_layers(1)
-                .samples(vk::SampleCountFlags::TYPE_1)
-                .tiling(vk::ImageTiling::OPTIMAL)
-                .usage(vk::ImageUsageFlags::STORAGE)
-                .initial_layout(vk::ImageLayout::UNDEFINED),
-            None,
+    }?;
+    // SAFETY: `device` and `memory_properties` belong to the same live device (caller contract).
+    let resolved = unsafe {
+        StorageImage::create(
+            device,
+            memory_properties,
+            extent,
+            vk::Format::R32G32_UINT,
+            vk::ImageUsageFlags::empty(),
         )
-    }
-    .map_err(describe)?;
-    // SAFETY: `resolved_image` was just created from `device`.
-    let resolved_requirements = unsafe { device.get_image_memory_requirements(resolved_image) };
-    // SAFETY: `device` and `memory_properties` belong to the same live device.
-    let resolved_memory = unsafe { allocate_device_local(device, memory_properties, resolved_requirements) }?;
-    // SAFETY: the image is unbound and `resolved_memory` was allocated to its requirements.
-    unsafe { device.bind_image_memory(resolved_image, resolved_memory, 0) }.map_err(describe)?;
-    // SAFETY: `resolved_image` is a live image of `device` with the view's format and one mip level.
-    let resolved_view = unsafe {
-        device.create_image_view(
-            &vk::ImageViewCreateInfo::default()
-                .image(resolved_image)
-                .view_type(vk::ImageViewType::TYPE_2D)
-                .format(vk::Format::R32G32_UINT)
-                .subresource_range(
-                    vk::ImageSubresourceRange::default()
-                        .aspect_mask(vk::ImageAspectFlags::COLOR)
-                        .level_count(1)
-                        .layer_count(1),
-                ),
-            None,
-        )
-    }
-    .map_err(describe)?;
+    }?;
     Ok(Slot {
         sets,
         key_buffer,
-        key_memory,
-        resolved_image,
-        resolved_memory,
-        resolved_view,
+        resolved,
     })
 }
 
@@ -470,11 +362,40 @@ impl FrameGen {
             pipelines,
             pool,
             slots: created_slots,
+            blend: None,
         })
     }
 
     pub fn slots(&self) -> usize {
         self.slots.len()
+    }
+
+    /// Switches the last pass to the learned blend. Call before `bind`; the weights stay in device memory.
+    ///
+    /// # Errors
+    /// The extent is not a multiple of the workgroup size, or a Vulkan allocation failed.
+    ///
+    /// # Safety
+    /// `device` and `memory_properties` must be the ones the generator was created with.
+    pub unsafe fn enable_learned_blend(
+        &mut self,
+        device: &ash::Device,
+        memory_properties: &vk::PhysicalDeviceMemoryProperties,
+        weights: &BlendWeights,
+    ) -> Result<(), String> {
+        // SAFETY: the caller passes the creating device (contract); the samplers are owned by `self` and outlive the blend.
+        let blend = unsafe {
+            Blend::new(
+                device,
+                memory_properties,
+                self.extent,
+                self.slots.len(),
+                self.samplers,
+                weights,
+            )
+        }?;
+        self.blend = Some(blend);
+        Ok(())
     }
 
     /// # Safety
@@ -494,11 +415,9 @@ impl FrameGen {
         let sampled = vk::DescriptorType::COMBINED_IMAGE_SAMPLER;
         let storage = vk::DescriptorType::STORAGE_IMAGE;
         for (index, slot) in self.slots.iter().enumerate() {
-            let resolved = image(slot.resolved_view, general);
+            let resolved = image(slot.resolved.view, general);
             let output = image(inputs.outputs[index], general);
-            let keys = [vk::DescriptorBufferInfo::default()
-                .buffer(slot.key_buffer)
-                .range(vk::WHOLE_SIZE)];
+            let keys = buffer_info(&slot.key_buffer);
             let [scatter, resolve, interpolate] = slot.sets;
             // SAFETY: `device` is the creating device (caller contract); every write targets a set of
             // this object and references image infos and buffer infos that live until the call returns.
@@ -525,6 +444,11 @@ impl FrameGen {
                     &[],
                 );
             }
+        }
+        if let Some(blend) = &self.blend {
+            let resolved: Vec<vk::ImageView> = self.slots.iter().map(|slot| slot.resolved.view).collect();
+            // SAFETY: same device and inputs as above (caller contract); one resolved view per slot.
+            unsafe { blend.bind(device, inputs, &resolved) };
         }
     }
 
@@ -574,21 +498,27 @@ impl FrameGen {
         if config.passes < 3 {
             return;
         }
+        let interpolate = InterpolateParams {
+            size,
+            t: 0.0,
+            consistency_low: config.consistency_low,
+            consistency_high: config.consistency_high,
+            hud_tolerance: config.hud_tolerance,
+            occlusion_low: config.occlusion_low,
+            occlusion_high: config.occlusion_high,
+            far_tolerance: config.far_tolerance,
+            vignette: config.vignette,
+            layer: config.layer,
+        };
+        if let Some(blend) = &self.blend {
+            // SAFETY: recording state and `bind` (caller contract); the blend images were moved to GENERAL by `clear_slots`.
+            unsafe { blend.record(device, command_buffer, ts, &interpolate, config.blend_stages) };
+            return;
+        }
         for (slot, t) in &frames {
-            let interpolate = InterpolateParams {
-                size,
-                t: *t,
-                consistency_low: config.consistency_low,
-                consistency_high: config.consistency_high,
-                hud_tolerance: config.hud_tolerance,
-                occlusion_low: config.occlusion_low,
-                occlusion_high: config.occlusion_high,
-                far_tolerance: config.far_tolerance,
-                vignette: config.vignette,
-                layer: config.layer,
-            };
+            let params = InterpolateParams { t: *t, ..interpolate };
             // SAFETY: recording state (caller contract); `bind` was called, so the slot's sets are written.
-            unsafe { self.dispatch_pass(device, command_buffer, slot, 2, bytes_of(&interpolate)) };
+            unsafe { self.dispatch_pass(device, command_buffer, slot, 2, bytes_of(&params)) };
         }
     }
 
@@ -604,16 +534,19 @@ impl FrameGen {
             .aspect_mask(vk::ImageAspectFlags::COLOR)
             .level_count(1)
             .layer_count(1);
+        let blend_images = self.blend.iter().flat_map(Blend::images);
         let to_general: Vec<vk::ImageMemoryBarrier> = frames
             .iter()
-            .map(|(slot, _)| {
+            .map(|(slot, _)| slot.resolved.image)
+            .chain(blend_images)
+            .map(|image| {
                 vk::ImageMemoryBarrier::default()
                     .dst_access_mask(vk::AccessFlags::SHADER_WRITE)
                     .old_layout(vk::ImageLayout::UNDEFINED)
                     .new_layout(vk::ImageLayout::GENERAL)
                     .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
                     .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
-                    .image(slot.resolved_image)
+                    .image(image)
                     .subresource_range(range)
             })
             .collect();
@@ -634,7 +567,7 @@ impl FrameGen {
         }
         for (slot, _) in frames {
             // SAFETY: recording state; `key_buffer` is a live TRANSFER_DST buffer owned by the slot.
-            unsafe { device.cmd_fill_buffer(command_buffer, slot.key_buffer, 0, vk::WHOLE_SIZE, 0) };
+            unsafe { device.cmd_fill_buffer(command_buffer, slot.key_buffer.buffer, 0, vk::WHOLE_SIZE, 0) };
         }
         let cleared = vk::MemoryBarrier::default()
             .src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
@@ -661,72 +594,41 @@ impl FrameGen {
         index: usize,
         push: &[u8],
     ) {
-        // SAFETY: recording state (caller contract); the pipeline was created by `new` from `device`.
-        unsafe { device.cmd_bind_pipeline(command_buffer, vk::PipelineBindPoint::COMPUTE, self.pipelines[index]) };
-        // SAFETY: recording state; the set was allocated for this pipeline layout's set layout.
+        // SAFETY: recording state (caller contract); the pipeline, layout and set of pass `index` belong together.
         unsafe {
-            device.cmd_bind_descriptor_sets(
+            dispatch(
+                device,
                 command_buffer,
-                vk::PipelineBindPoint::COMPUTE,
+                self.pipelines[index],
                 self.pipeline_layouts[index],
-                0,
-                &[slot.sets[index]],
-                &[],
-            );
-        }
-        // SAFETY: recording state; `push` is the params struct whose size the layout's push range was built from.
-        unsafe {
-            device.cmd_push_constants(
-                command_buffer,
-                self.pipeline_layouts[index],
-                vk::ShaderStageFlags::COMPUTE,
-                0,
+                slot.sets[index],
                 push,
-            );
-        }
-        // SAFETY: recording state; the compute pipeline and its descriptor set are bound above.
-        unsafe {
-            device.cmd_dispatch(
-                command_buffer,
-                self.extent.width.div_ceil(WORKGROUP),
-                self.extent.height.div_ceil(WORKGROUP),
-                1,
+                [
+                    self.extent.width.div_ceil(WORKGROUP),
+                    self.extent.height.div_ceil(WORKGROUP),
+                    1,
+                ],
             );
         }
     }
 
     unsafe fn between_passes(&self, device: &ash::Device, command_buffer: vk::CommandBuffer) {
-        let written = vk::MemoryBarrier::default()
-            .src_access_mask(vk::AccessFlags::SHADER_WRITE)
-            .dst_access_mask(vk::AccessFlags::SHADER_READ | vk::AccessFlags::SHADER_WRITE);
-        // SAFETY: recording state (caller contract); a memory barrier references no resources.
-        unsafe {
-            device.cmd_pipeline_barrier(
-                command_buffer,
-                vk::PipelineStageFlags::COMPUTE_SHADER,
-                vk::PipelineStageFlags::COMPUTE_SHADER,
-                vk::DependencyFlags::empty(),
-                &[written],
-                &[],
-                &[],
-            );
-        }
+        // SAFETY: recording state (caller contract).
+        unsafe { compute_barrier(device, command_buffer) };
     }
 
     /// # Safety
     /// No recorded command buffer using this object may still be executing; `device` must be the one it was created with.
     pub unsafe fn destroy(&mut self, device: &ash::Device) {
+        if let Some(mut blend) = self.blend.take() {
+            // SAFETY: created from `device`; no recorded work uses it (caller contract).
+            unsafe { blend.destroy(device) };
+        }
         for slot in self.slots.drain(..) {
             // SAFETY: the slot's objects were created from `device` and no recorded work still uses them (caller contract).
-            unsafe { device.destroy_image_view(slot.resolved_view, None) };
-            // SAFETY: the image was created from `device` and no recorded work uses it (caller contract); its view is already destroyed.
-            unsafe { device.destroy_image(slot.resolved_image, None) };
-            // SAFETY: the memory was allocated from `device` and no recorded work uses it (caller contract); its image is already destroyed.
-            unsafe { device.free_memory(slot.resolved_memory, None) };
-            // SAFETY: the buffer was created from `device` and no recorded work uses it (caller contract).
-            unsafe { device.destroy_buffer(slot.key_buffer, None) };
-            // SAFETY: the memory was allocated from `device` and no recorded work uses it (caller contract); its buffer is already destroyed.
-            unsafe { device.free_memory(slot.key_memory, None) };
+            unsafe { slot.resolved.destroy(device) };
+            // SAFETY: as above.
+            unsafe { slot.key_buffer.destroy(device) };
         }
         // SAFETY: the pool's sets are no longer in use (caller contract).
         unsafe { device.destroy_descriptor_pool(self.pool, None) };

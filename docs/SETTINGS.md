@@ -15,13 +15,14 @@ A profile holds settings only. It does not tell the layer where the game's depth
 | `exact_fill` | with `auto`: add exactly the missing frames instead of stepping between 2x and 3x (experimental) |
 | `fill_cap` | with `exact_fill`: hold the game at this many real frames per second (up to `target_fps`, e.g. 30; a value below the least rate that `generated_frames` can fill is raised to it, 23 at `target_fps` 90 and 3 generated frames) while the grid stays at `target_fps`; dips below the cap get up to 3 generated frames. Needs a game restart to get the ×4 swapchain; 0 (default) holds the game at `target_fps` |
 | `fill_even` | with `exact_fill`: every display slot shows its own moment of motion; a real frame that misses a slot is replaced by an interpolated one, so the screen holds 90 Hz through dips at about 28 ms of delay (experimental, needs a game restart for the swapchain) |
-| `telemetry` | default `false`: timing windows, fill traces and their log lines, plus a `telemetry:` line with the bookkeeping's own cost per real frame; needs `logging = full` to reach the disk |
+| `telemetry` | default `false`: timing windows, fill traces and their log lines, the time of every real frame in `frame-clock.bin`, plus a `telemetry:` line with the bookkeeping's own cost per real frame; needs `logging = full` to reach the disk |
 | `logging` | `off` writes nothing under the log directory, `basic` (default) only `layer.log` and `counters.log`, `full` also `images.log`, `frame-*.txt` dumps and `fill-trace.bin` |
 | `recorder` | default `false`: lets the `dump_burst` trigger file start a frame recording (`tools/deck/record-burst.sh`) |
 | `min_present_gap_micros` | least time between two presents, up to 50000 (default 11100, the 90 Hz period) |
 | `shortest_interval_ms`, `longest_interval_ms` | real-frame intervals outside this range (default 8 and 100) are not used to pace generated frames |
 | `real_fps_limit` | cap on real frames per second, up to 240 (30 for ×3 at 90 Hz) |
 | `vignette` | show the nearer real frame in the screen corners (0 = off) |
+| `learned_blend` | path of a trained blend weights file (`training/README.md`); empty or unset = off. Read when the generator is created, so a change applies after a restart; a missing or unusable file is logged in `layer.log` and the hand-tuned blend runs |
 | `overlay` | draw real and shown fps |
 | `generated_marker` | draw a red circle on generated frames (default false) |
 | `force_fifo` | force the FIFO present mode (default true) |

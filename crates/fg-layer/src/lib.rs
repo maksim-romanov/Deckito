@@ -3,6 +3,7 @@
 
 mod copy_stage;
 mod dump;
+mod frame_clock_thread;
 mod frame_report;
 mod generate;
 mod generate_stage;

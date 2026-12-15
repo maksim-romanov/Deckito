@@ -10,6 +10,9 @@ Recorded RDR2 dumps live in the ignored `data/` folder and are never published. 
 | `pairs-live.json` | Frame triples from the 30 fps live recording; use with `FG_DATA=<dir with dumps>/ FG_PAIRS=quality/src/fgquality/data/pairs-live.json uv run fg-evaluate ...` (the dumps are not in git). |
 | `character.py` | Edge and ghost metrics on the same t=1/3, 2/3 frames: edge raggedness, ghost energy, sharpness, flicker between the two frames. |
 | `hud.py` | HUD benchmark on the same 20 triples: how well each way of placing the HUD over the generated frame matches the real presented frame, in the HUD area and outside it. `uv run fg-hud --bench target/release/fg-bench`. |
+| `record_impact.py`, `frame_clock.py` | What a burst recording does to the real-frame cadence: reads `frame-clock.bin`, compares windows around each burst with placebo windows. `uv run fg-record-impact --run data/impact/<run>`; the run comes from `tools/deck/measure-record-impact.sh`. |
+| `subjects.py`, `sweep_report.py` | One row per triplet of a speed sweep, with the error in the hero's outline ring and on vertical edges (poles, boards). `uv run fg-sweep-report data/sweep/<run>...`; runs come from `tools/deck/capture-speed-sweep.sh`. |
+| `blend_data.py`, `blend_weights.py` | Cache of training examples of the learned blend (candidates, features, truth) and the weights file format. `uv run fg-blend-cache`; training: [training/README.md](../training/README.md). |
 | `tsweep.py` | Ground-truth-free coherence check across t: hand-over to the real frames, monotonicity, jumps. Baseline in `baseline-tsweep.json`. |
 
 ```sh

@@ -77,6 +77,7 @@ impl Generator {
         family: u32,
         store: &Store,
         slots: usize,
+        blend: Option<&fg_gpu::BlendWeights>,
     ) -> Result<Generator, String> {
         let mut generator = Generator {
             slots,
@@ -87,7 +88,7 @@ impl Generator {
         };
         for _ in 0..LANES {
             // SAFETY: `device` is the live device the caller created the store on; `memory` and `family` describe it.
-            let lane = unsafe { Lane::new(device, memory, family, store, slots) };
+            let lane = unsafe { Lane::new(device, memory, family, store, slots, blend) };
             match lane {
                 Ok(lane) => generator.lanes.push(lane),
                 Err(error) => {
@@ -273,9 +274,14 @@ impl Lane {
         family: u32,
         store: &Store,
         slots: usize,
+        blend: Option<&fg_gpu::BlendWeights>,
     ) -> Result<Lane, String> {
         // SAFETY: `device` and `memory` describe the live device the store was created on.
-        let frame_gen = unsafe { fg_gpu::FrameGen::new(device, memory, store.extent, slots) }?;
+        let mut frame_gen = unsafe { fg_gpu::FrameGen::new(device, memory, store.extent, slots) }?;
+        if let Some(weights) = blend {
+            // SAFETY: `device` and `memory` are the ones `frame_gen` was created with.
+            unsafe { frame_gen.enable_learned_blend(device, memory, weights) }?;
+        }
         let mut generator = Lane {
             slots,
             frame_gen,

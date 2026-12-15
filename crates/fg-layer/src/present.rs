@@ -108,6 +108,9 @@ pub(crate) unsafe fn present_with_layer(
     let entered = Instant::now();
     let mut profile = crate::profile::profile(crate::lifetime::flush_presents);
     fg_core::timing::set_enabled(profile.telemetry);
+    if profile.telemetry {
+        crate::frame_clock_thread::start_once();
+    }
     crate::logger::set_level(profile.logging);
     crate::record_session::set_enabled(profile.recorder);
     let mut resolved = fg_core::auto_mode::Resolved::default();

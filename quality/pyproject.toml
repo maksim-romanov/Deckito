@@ -12,6 +12,9 @@ fg-wires = "fgquality.wires:main"
 fg-tsweep = "fgquality.tsweep:main"
 fg-character = "fgquality.character:main"
 fg-hud = "fgquality.hud:main"
+fg-record-impact = "fgquality.record_impact:main"
+fg-sweep-report = "fgquality.sweep_report:main"
+fg-blend-cache = "fgquality.blend_data:main"
 
 [tool.uv.sources]
 fgref = { workspace = true }

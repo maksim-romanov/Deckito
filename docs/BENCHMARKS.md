@@ -8,13 +8,14 @@ A decision rests on three checks: the real frames between two captured ones (gro
 |---|---|---|
 | Frame quality | `fg-evaluate`, `fg-hud`, `fg-quad`, `fg-character`, `fg-wires`, `fg-tsweep`, `quality/gate.sh` | 3 scenes of one game; no metric for real and generated frames alternating at 30 Hz |
 | Rhythm and latency | `tools/deck/measure-flips.sh` (mean flips per second), `tools/deck/measure-rates.sh` | no stored trace with interval percentiles and lost frames; no latency method |
-| Cost | timestamp queries and hook timing ([BUDGETS.md](BUDGETS.md)) | power, heat and a long run not measured |
+| Cost | timestamp queries and hook timing ([BUDGETS.md](BUDGETS.md)), `conv_cost` for a convolution pass ([PERFORMANCE.md](PERFORMANCE.md)) | power, heat and a long run not measured |
 | Stability | the `present stuck` line in the log | no recorded long session |
 | Compatibility | RDR2 on one SteamOS | no matrix, no LCD |
 
 ## Ground truth
 
 - Triplets: three consecutive real frames from a 30 fps recording; the middle one is the reference for a frame generated from the outer two. 20 triplets from 3 scenes are in use. The capture moves 2-4 times faster than play, and the reference measures closeness to the real frame, not perceived quality (a generator that does not copy anti-aliasing jitter is penalised). Use it to rank candidates, not as what the player sees.
+- The composed velocity (flow of the next frame plus the flow of the middle frame) scores worse than the constant-velocity flow 2 x V on fast objects, because it falls back where the middle frame does not see the surface; at run time the layer has only the constant-velocity flow. Learned-blend training and the sweep metrics use 2 x V.
 - Synthetic scenes with known motion: planned, as a separate check that runs without recordings.
 
 ## Rules
@@ -29,6 +30,25 @@ A decision rests on three checks: the real frames between two captured ones (gro
 8. Deck numbers and development-machine numbers are never mixed. Recordings are never published.
 
 The "do no harm" run compares the game's own frame times on one scene: without the layer, with the layer and no generation, with generation. Not recorded yet.
+
+## Recorder impact
+
+Does a burst recording slow the game's real frames? One launch of the game, standing still with the camera panned slowly by `tools/deck/inputd.py`.
+
+```sh
+tools/deck/measure-record-impact.sh <run> 7 generation capture-only
+uv run fg-record-impact --run data/impact/<run>
+```
+
+| Part | What it does |
+|---|---|
+| Conditions | `generation` (profile `mode = present`) and `capture-only` (`mode = off`); the profile is switched live and restored at the end |
+| Events | per condition, a real 4-frame burst alternates with a placebo event of the same shape and no recording; at most 14 bursts per launch (1 GiB dump budget) |
+| Windows | in frame indices from `frame-clock.bin`: 120 frames before, 90 of lead, the burst, 120 of drain; each compared with the 120 frames before the lead |
+| Result | per condition and phase: median, p99 and share of frames over 50 ms, as a difference with a 95 % bootstrap interval, next to the placebo; "separated" means the recording interval lies wholly above the placebo one |
+| Also saved | `system.jsonl` (1 Hz GPU, memory, disk, thermal and thread counters from `tools/deck/sample_system.py`), `layer.log`, `counters.log`, the profile and a manifest |
+
+Needs `telemetry = true` and `logging = full`. A condition with fewer than 3 events has no interval. The first 5400 frames are warm-up and are not measured. Not covered: a second launch with `DECKFG_OUT=/dev/shm` and one with `DECKFG_RECORD_SLOTS=4`; those change launch options, so they are separate runs.
 
 ## A game's benchmark pack
 

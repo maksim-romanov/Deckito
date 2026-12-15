@@ -3,11 +3,13 @@ use ash::vk::Handle;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-use crate::dump::swapchain_extent;
 use crate::dump::swapchain_images;
+use crate::dump::{swapchain_extent, Tools};
 use crate::generate;
 use crate::registry::dispatch_key;
 use crate::state::lock;
+use crate::store::Store;
+use fg_core::config::Profile;
 use fg_core::stats::{bump, stats};
 use fg_core::{config, pacing};
 
@@ -113,8 +115,7 @@ pub(crate) unsafe fn generate_frame(
             let created = unsafe { created_factor(info) };
             let slots = (created.generated() + usize::from(profile.fill_even)).max(needed);
             // SAFETY: device, memory and family come from the tools of this queue's device.
-            let created_generator =
-                unsafe { generate::Generator::new(&tools.device, &tools.memory, family, &store, slots) }?;
+            let created_generator = unsafe { create_generator(&tools, family, &store, slots, profile) }?;
             generator = Some(created_generator);
             let line = format!(
                 "generator created in {:.1} ms\n",
@@ -176,5 +177,47 @@ pub(crate) unsafe fn generate_frame(
             }
             None
         }
+    }
+}
+
+fn load_blend_weights(profile: &Profile) -> Option<fg_gpu::BlendWeights> {
+    let path = profile.learned_blend.as_ref()?;
+    let loaded = std::fs::read(path)
+        .map_err(|error| error.to_string())
+        .and_then(|bytes| fg_gpu::BlendWeights::parse(&bytes));
+    match loaded {
+        Ok(weights) => Some(weights),
+        Err(error) => {
+            lock().append(
+                "layer.log",
+                &format!("learned blend off: {}: {error}\n", path.display()),
+            );
+            None
+        }
+    }
+}
+
+/// Creates the generator with the learned blend when the profile names a usable weights file, otherwise without it.
+///
+/// # Safety
+/// `tools`, `family` and `store` must belong to the same live device.
+unsafe fn create_generator(
+    tools: &Tools,
+    family: u32,
+    store: &Store,
+    slots: usize,
+    profile: &Profile,
+) -> Result<generate::Generator, String> {
+    let weights = load_blend_weights(profile);
+    // SAFETY: device, memory and family come from the tools of this queue's device (caller contract).
+    let created =
+        unsafe { generate::Generator::new(&tools.device, &tools.memory, family, store, slots, weights.as_ref()) };
+    match created {
+        Err(error) if weights.is_some() => {
+            lock().append("layer.log", &format!("learned blend off: {error}\n"));
+            // SAFETY: as above.
+            unsafe { generate::Generator::new(&tools.device, &tools.memory, family, store, slots, None) }
+        }
+        other => other,
     }
 }

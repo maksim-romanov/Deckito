@@ -38,6 +38,9 @@ unfixable = ["T201", "F841", "ERA001"]
 "tools/deck/inputd.py" = ["S108"]
 "scripts/**" = ["T201", "INP001"]
 "tools/**" = ["T201", "INP001"]
+# seeded crop sampling is not cryptography
+"training/**" = ["T201", "S311"]
+"training/tests/**" = ["INP001"]
 "quality/**" = ["T201"]
 # missing-docstring rules (D101-D107) apply to the package APIs only; scripts, tools and the Decky entry point have no importers (the Decky loader calls main.py)
 "{scripts,tools}/**" = ["D101", "D102", "D103", "D104", "D105", "D106", "D107"]

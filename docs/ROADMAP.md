@@ -49,6 +49,8 @@ Benchmarks come before heavy experiments and before a second game: every later d
 | Idea | Outcome |
 |---|---|
 | Optical flow from the picture, learned correction | 2-4 dB gain over averaging, training does not generalise; the game's vectors are better |
+| Variants of the learned blend: 1/4 resolution, a per-pixel full-resolution correction, a loss weighted to the hero outline and vertical edges | no gain over the plain 1/8 blend; the flow and depth inputs, not the blend weights, limit the outline and thin objects |
+| Shader tuning of the blend convolutions: logits as a sampled image, vector loads, four outputs per thread | output identical, time unchanged within noise; the blend adds 0.8 to 0.9 ms per generated frame on an idle Deck |
 | Acceleration correction | 0.4-1 pixel, not worth a velocity buffer per frame |
 | ×4, ×5 as the usual mode | fewer real frames, worse; still available through `generated_frames` |
 | Vignette and a border at the screen edges | worse metric |
@@ -56,3 +58,4 @@ Benchmarks come before heavy experiments and before a second game: every later d
 | 3×3 median of the flow | +0.4% tolerance-band error, better on 3 of 20 pairs |
 | Per-pixel flow choice by agreement of the two taps | -0.6%, 18 extra taps per pixel; not worth the cost |
 | Averaging several similar flow variants | about 1% |
+| Scatter each pixel into the 2×2 cells around its target instead of one | no change on 80 fast-turn and run triplets (tolerance band +0.1%, vertical edges -0.2%); cracks are not the cause of smeared thin objects |

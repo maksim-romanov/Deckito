@@ -1,9 +1,16 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
+#ifdef LEARNED
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#endif
 
 // Builds the frame at time t between the previous (t = 0) and current (t = 1) frame from the
 // scattered flow. Pixels no surface landed on get the flow of the background around them;
 // then both frames are sampled along that flow, taps that fall outside the screen are
 // replaced by the other frame, and the HUD of the presented frame is composed over the result.
+
+#include "tail.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -14,19 +21,14 @@ layout(set = 0, binding = 3, rg32ui) uniform readonly uimage2D uResolved;
 layout(set = 0, binding = 4, rgba8) uniform writeonly image2D uOutput;
 layout(set = 0, binding = 5) uniform sampler2D uDepthPrevious;
 layout(set = 0, binding = 6) uniform sampler2D uDepthCurrent;
-
-layout(push_constant) uniform Params {
-    ivec2 size;
-    float t;
-    float consistencyLow;
-    float consistencyHigh;
-    float hudTolerance;
-    float occlusionLow;
-    float occlusionHigh;
-    float farTolerance;
-    float vignette;
-    int layer;
-} params;
+#ifdef LEARNED
+layout(set = 0, binding = 7) uniform sampler2D uVelocity;
+layout(set = 0, binding = 8, rgba8) uniform writeonly image2D uGenerated;
+layout(set = 0, binding = 9, r32ui) uniform writeonly uimage2D uFlow;
+layout(set = 0, binding = 10) buffer writeonly Features {
+    float values[];
+} features;
+#endif
 
 const int STEP_COUNT = 12;
 const int STEPS[STEP_COUNT] = int[STEP_COUNT](1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64);
@@ -48,15 +50,8 @@ vec4 resolvedAt(ivec2 pixel) {
     return inside(pixel) ? unpackResolved(imageLoad(uResolved, pixel).xy) : vec4(0.0);
 }
 
-// 1 inside the screen and further than BORDER_FADE pixels from its edge, 0 outside.
-const float BORDER_FADE = 4.0;
 const float SURFACE_LOW = 0.15;
 const float SURFACE_HIGH = 0.4;
-float borderWeight(vec2 position) {
-    const vec2 distance = min(position + 0.5, vec2(params.size) - 0.5 - position);
-    return clamp(min(distance.x, distance.y) / BORDER_FADE + 0.125, 0.0, 1.0);
-}
-
 // Fills a hole: a thin crack takes the flow of the nearest neighbour, a wide hole takes the
 // flow of the farthest (background) surface found around it. Returns the flow in .xy and the
 // kind in .z: 1 crack, 2 disocclusion, 3 nothing found.
@@ -138,42 +133,43 @@ vec3 fillHole(ivec2 pixel) {
 
 const float GAIN_BIAS = 0.02;
 const float GAIN_LIMIT = 1.5;
-const float HUD_COLOUR_EPSILON = 0.02;
-const float HUD_MASK_LOW = 0.03;
-const float HUD_MASK_HIGH = 0.13;
-const float HUD_SNAP_LOW = 0.75;
-const float HUD_SNAP_HIGH = 0.90;
-const float HUD_DEVIATION_CAP = 0.10;
+#ifdef LEARNED
+// The network input of one 8 x 8 cell: the mean over its pixels of FEATURE_COUNT values, in the order of
+// `fgquality.blend_data.blend_features`. The workgroup is the cell, so the reduction is a subgroup sum per subgroup
+// and a short sum over the subgroups (at most MAX_SUBGROUPS) in shared memory.
+const int FEATURE_COUNT = 19;
+const int FEATURE_STRIDE = 20;
+const int CELL_PIXELS = 64;
+const float FLOW_SCALE = 32.0;
+const int MAX_SUBGROUPS = 16;
+shared float subgroupSums[MAX_SUBGROUPS][FEATURE_COUNT];
 
-// The smallest share of the presented pixel that is HUD, given the scene under it and a HUD colour in
-// [0, 1]. Differences up to hudTolerance are the game's post-processing. A share close to 1 snaps to 1.
-float hudCoverage(vec3 presented, vec3 scene) {
-    const vec3 difference = presented - scene;
-    const vec3 denoised = scene + sign(difference) * max(abs(difference) - params.hudTolerance, 0.0);
-    const vec3 byDarkening = vec3(greaterThan(scene, vec3(HUD_COLOUR_EPSILON))) * (1.0 - denoised / max(scene, HUD_COLOUR_EPSILON));
-    const vec3 byLightening = vec3(lessThan(scene, vec3(1.0 - HUD_COLOUR_EPSILON))) * ((denoised - scene) / max(1.0 - scene, HUD_COLOUR_EPSILON));
-    const vec3 bound = max(byDarkening, byLightening);
-    const float coverage = clamp(max(bound.r, max(bound.g, bound.b)), 0.0, 1.0);
-    return coverage + (1.0 - coverage) * smoothstep(HUD_SNAP_LOW, HUD_SNAP_HIGH, coverage);
+float quantise(float value) {
+    return round(clamp(value, 0.0, 1.0) * 255.0) / 255.0;
 }
 
-// The HUD of the presented frame over the generated scene; the scene seen through a translucent element
-// may differ from the real current scene by at most HUD_DEVIATION_CAP per channel.
-vec3 composeHud(vec3 generated, vec3 presented, vec3 scene) {
-    const float coverage = hudCoverage(presented, scene);
-    const vec3 deviation = clamp(generated - scene, -HUD_DEVIATION_CAP, HUD_DEVIATION_CAP);
-    const vec3 withHud = clamp(presented + (1.0 - coverage) * deviation, 0.0, 1.0);
-    return mix(generated, withHud, smoothstep(HUD_MASK_LOW, HUD_MASK_HIGH, coverage));
+vec3 quantise(vec3 value) {
+    return round(clamp(value, 0.0, 1.0) * 255.0) / 255.0;
 }
 
-// 0 in the middle and rising to 1 in the corners past the vignette radius: there the nearer
-// real frame is shown, since content entering from outside the screen has no source.
-float vignetteWeight(vec2 position) {
-    if (params.vignette <= 0.0) {
-        return 0.0;
+void storeCellFeatures(float values[FEATURE_COUNT]) {
+    for (int channel = 0; channel < FEATURE_COUNT; ++channel) {
+        const float subgroupSum = subgroupAdd(values[channel]);
+        if (subgroupElect()) {
+            subgroupSums[gl_SubgroupID][channel] = subgroupSum;
+        }
     }
-    return smoothstep(params.vignette, 1.41421356, length((position - 0.5) * 2.0));
+    barrier();
+    if (gl_LocalInvocationIndex < FEATURE_STRIDE) {
+        float sum = 0.0;
+        for (uint subgroup = 0u; subgroup < gl_NumSubgroups && gl_LocalInvocationIndex < FEATURE_COUNT; ++subgroup) {
+            sum += subgroupSums[subgroup][gl_LocalInvocationIndex];
+        }
+        const uint cell = gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x;
+        features.values[cell * FEATURE_STRIDE + gl_LocalInvocationIndex] = sum / float(CELL_PIXELS);
+    }
 }
+#endif
 
 vec3 hueColour(float angle, float strength) {
     const vec3 hue = clamp(abs(mod(angle * 0.95492966 + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0);
@@ -236,6 +232,28 @@ void main() {
     } else if (kind == 3.0) {
         generated = fallbackColour;
     }
+
+#ifdef LEARNED
+    // The extent is a multiple of the workgroup size, so every thread reaches the barrier in `storeCellFeatures`.
+    const vec3 previousColour = quantise(fromPrevious);
+    const vec3 currentColour = quantise(fromCurrent);
+    const vec3 generatedColour = quantise(generated);
+    const vec2 gameFlow = texelFetch(uVelocity, pixel, 0).rg;
+    float cellFeatures[FEATURE_COUNT] = float[FEATURE_COUNT](
+        previousColour.r, previousColour.g, previousColour.b,
+        currentColour.r, currentColour.g, currentColour.b,
+        generatedColour.r, generatedColour.g, generatedColour.b,
+        dot(abs(previousColour - currentColour), vec3(1.0 / 3.0)),
+        dot(abs(generatedColour - 0.5 * (previousColour + currentColour)), vec3(1.0 / 3.0)),
+        gameFlow.x / FLOW_SCALE, gameFlow.y / FLOW_SCALE,
+        kind == 1.0 ? 1.0 : 0.0, kind == 2.0 ? 1.0 : 0.0, kind == 3.0 ? 1.0 : 0.0,
+        quantise(fallback), quantise(occluded * min(visiblePrevious, visibleCurrent)),
+        params.t);
+    storeCellFeatures(cellFeatures);
+    imageStore(uGenerated, pixel, vec4(generatedColour, 1.0));
+    imageStore(uFlow, pixel, uvec4(packHalf2x16(flow), 0u, 0u, 0u));
+    return;
+#endif
 
     if (params.layer != 0) {
         vec3 debug = vec3(0.0);

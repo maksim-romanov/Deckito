@@ -13,7 +13,7 @@ fgref = { workspace = true }
 fgquality = { workspace = true }
 
 [tool.uv.workspace]
-members = ["reference", "quality"]
+members = ["reference", "quality", "training"]
 
 [dependency-groups]
 dev = [

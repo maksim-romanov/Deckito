@@ -27,6 +27,8 @@ pub struct Profile {
     pub occlusion_low: f32,
     pub occlusion_high: f32,
     pub vignette: f32,
+    /// Weights file of the learned blend; read when the generator is created, so a change applies after a restart.
+    pub learned_blend: Option<PathBuf>,
     pub shortest_interval_ms: u64,
     pub longest_interval_ms: u64,
     pub real_fps_limit: u32,
@@ -66,6 +68,7 @@ impl Default for Profile {
             occlusion_low: 0.10,
             occlusion_high: 0.30,
             vignette: 0.0,
+            learned_blend: None,
             shortest_interval_ms: 8,
             longest_interval_ms: 100,
             real_fps_limit: 0,
@@ -162,6 +165,7 @@ impl Profile {
                 "occlusion_low" => profile.occlusion_low = float()?,
                 "occlusion_high" => profile.occlusion_high = float()?,
                 "vignette" => profile.vignette = float()?,
+                "learned_blend" => profile.learned_blend = (!value.is_empty()).then(|| PathBuf::from(value)),
                 "shortest_interval_ms" => profile.shortest_interval_ms = integer()?,
                 "longest_interval_ms" => profile.longest_interval_ms = integer()?,
                 "overlay" => profile.overlay = boolean()?,
@@ -273,6 +277,14 @@ mod tests {
         assert_eq!(profile.mode, Mode::Present);
         assert_eq!(profile.hud_tolerance, 0.1);
         assert_eq!(profile.consistency_low, Profile::default().consistency_low);
+    }
+
+    #[test]
+    fn parses_the_learned_blend_path() {
+        let profile = Profile::parse("learned_blend = \"/home/deck/rdr2.blend\"\n").unwrap();
+        assert_eq!(profile.learned_blend, Some(PathBuf::from("/home/deck/rdr2.blend")));
+        assert_eq!(Profile::parse("learned_blend = \"\"\n").unwrap().learned_blend, None);
+        assert_eq!(Profile::default().learned_blend, None);
     }
 
     #[test]

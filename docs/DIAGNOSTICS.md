@@ -11,6 +11,7 @@ Logs live in `~/.local/state/deck-framegen/logs/<pid>/`:
 | `layer.log` | events, warnings, `present stuck`, `generation-skipped` |
 | `counters.log` | counters and timing windows |
 | `fill-trace.bin` | 16 bytes per real frame; `tools/trace2csv.py` turns it into a table |
+| `frame-clock.bin` | the time of every real frame, in any mode: a 32-byte header (wall clock and layer clock read together), then 8 bytes per frame (index, microseconds); a jump in the index marks lost frames. Written by a worker thread every 250 ms, with `telemetry = true` and `logging = full` |
 | `images.log` | the first image of each distinct shape |
 | dumps | frame files from a recording |
 

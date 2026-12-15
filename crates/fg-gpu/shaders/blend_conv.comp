@@ -1,0 +1,67 @@
+#version 450
+
+// One 3x3 convolution of the learned blend over the 8 x 8 cell grid: every thread computes all output channels of one
+// cell. Input and output are cell-major arrays of four-channel vectors (the input channel count is padded to a multiple of 4), the zero padding matches the training framework. The last layer
+// (WRITE_IMAGE) writes its three logits to an image so the apply pass can upsample them with the sampler.
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) buffer readonly Input {
+    vec4 values[];
+} inputs;
+layout(set = 0, binding = 1) buffer writeonly Output {
+    vec4 values[];
+} outputs;
+layout(set = 0, binding = 2) buffer readonly Weights {
+    float values[];
+} weights;
+layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D uLogits;
+
+layout(constant_id = 0) const int INPUT_CHANNELS = 19;
+layout(constant_id = 1) const int OUTPUT_CHANNELS = 16;
+layout(constant_id = 2) const int RECTIFY = 1;
+layout(constant_id = 3) const int WRITE_IMAGE = 0;
+
+layout(push_constant) uniform Params {
+    ivec2 cells;
+    int weightOffset;
+} params;
+
+const int KERNEL_SIDE = 3;
+const int INPUT_GROUPS = INPUT_CHANNELS / 4;
+const int OUTPUT_GROUPS = OUTPUT_CHANNELS / 4;
+const int TARGETS = WRITE_IMAGE != 0 ? 3 : 4;
+
+void main() {
+    const ivec2 cell = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(cell, params.cells))) {
+        return;
+    }
+    const int first = int(gl_GlobalInvocationID.z) * 4;
+    const int biasOffset = params.weightOffset + OUTPUT_CHANNELS * KERNEL_SIDE * KERNEL_SIDE * INPUT_CHANNELS;
+    float sums[4] = float[4](0.0, 0.0, 0.0, 0.0);
+    for (int target = 0; target < TARGETS; ++target) {
+        sums[target] = weights.values[biasOffset + first + target];
+    }
+    for (int tap = 0; tap < KERNEL_SIDE * KERNEL_SIDE; ++tap) {
+        const ivec2 neighbour = cell + ivec2(tap % KERNEL_SIDE - 1, tap / KERNEL_SIDE - 1);
+        if (any(lessThan(neighbour, ivec2(0))) || any(greaterThanEqual(neighbour, params.cells))) {
+            continue;
+        }
+        const int inputBase = (neighbour.y * params.cells.x + neighbour.x) * INPUT_GROUPS;
+        for (int group = 0; group < INPUT_GROUPS; ++group) {
+            const vec4 value = inputs.values[inputBase + group];
+            for (int target = 0; target < TARGETS; ++target) {
+                const int kernelBase = params.weightOffset + ((first + target) * KERNEL_SIDE * KERNEL_SIDE + tap) * INPUT_CHANNELS + group * 4;
+                sums[target] += value.x * weights.values[kernelBase] + value.y * weights.values[kernelBase + 1]
+                    + value.z * weights.values[kernelBase + 2] + value.w * weights.values[kernelBase + 3];
+            }
+        }
+    }
+    if (WRITE_IMAGE != 0) {
+        imageStore(uLogits, cell, vec4(sums[0], sums[1], sums[2], 0.0));
+        return;
+    }
+    const vec4 raw = vec4(sums[0], sums[1], sums[2], sums[3]);
+    outputs.values[(cell.y * params.cells.x + cell.x) * OUTPUT_GROUPS + int(gl_GlobalInvocationID.z)] = RECTIFY != 0 ? max(raw, vec4(0.0)) : raw;
+}

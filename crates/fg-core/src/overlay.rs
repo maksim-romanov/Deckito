@@ -13,7 +13,8 @@ const PADDING: u32 = 2;
 const REFRESH: Duration = Duration::from_millis(250);
 const RATE_WINDOW_MICROS: u32 = 1_000_000;
 const LOW_WINDOW_MICROS: u32 = 10_000_000;
-const MOST_STAMPS: usize = 1024;
+pub const STAMP_CAPACITY: u32 = 1024;
+const MOST_STAMPS: usize = STAMP_CAPACITY as usize;
 const LOW_MIN_INTERVALS: usize = 20;
 
 pub struct Bitmap {
@@ -153,6 +154,16 @@ impl RateWindow {
         self.stamps[head as usize % MOST_STAMPS].store(at, Ordering::Relaxed);
         self.head.store(head.wrapping_add(1), Ordering::Release);
         previous.map(|previous| at.wrapping_sub(previous))
+    }
+
+    /// How many frames have been pushed; frame `n` is the `n`-th push, counted from 0.
+    pub fn pushed(&self) -> u32 {
+        self.head.load(Ordering::Acquire)
+    }
+
+    /// The stamp of frame `index`; only the last `STAMP_CAPACITY` frames are still there.
+    pub fn stamp(&self, index: u32) -> u32 {
+        self.stamps[index as usize % MOST_STAMPS].load(Ordering::Relaxed)
     }
 
     pub fn rates(&self, now: u32) -> Rates {

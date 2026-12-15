@@ -1,0 +1,50 @@
+#version 450
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#extension GL_EXT_shader_16bit_storage : require
+
+// Cost probe: one 3x3 convolution with ReLU over a channels-last tensor ([y][x][channel]).
+// Every invocation produces all output channels of its pixel. Weights are laid out
+// [out channel][tap][in channel]. Compiled with -DHALF it stores and computes in fp16.
+
+#ifdef HALF
+#define Scalar float16_t
+#else
+#define Scalar float
+#endif
+
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(constant_id = 0) const uint CHANNELS = 16;
+
+layout(set = 0, binding = 0, std430) readonly buffer Input { Scalar inputValues[]; };
+layout(set = 0, binding = 1, std430) readonly buffer Weights { Scalar weights[]; };
+layout(set = 0, binding = 2, std430) writeonly buffer Output { Scalar outputValues[]; };
+
+layout(push_constant) uniform Params { uvec2 size; } params;
+
+void main() {
+    const uvec2 pixel = gl_GlobalInvocationID.xy;
+    if (any(greaterThanEqual(pixel, params.size))) {
+        return;
+    }
+    Scalar accumulator[CHANNELS];
+    for (uint channel = 0; channel < CHANNELS; ++channel) {
+        accumulator[channel] = Scalar(0.0);
+    }
+    for (uint tap = 0; tap < 9; ++tap) {
+        const ivec2 neighbour = ivec2(pixel) + ivec2(int(tap % 3) - 1, int(tap / 3) - 1);
+        if (any(lessThan(neighbour, ivec2(0))) || any(greaterThanEqual(neighbour, ivec2(params.size)))) {
+            continue;
+        }
+        const uint base = (uint(neighbour.y) * params.size.x + uint(neighbour.x)) * CHANNELS;
+        for (uint source = 0; source < CHANNELS; ++source) {
+            const Scalar value = inputValues[base + source];
+            for (uint channel = 0; channel < CHANNELS; ++channel) {
+                accumulator[channel] += value * weights[(channel * 9 + tap) * CHANNELS + source];
+            }
+        }
+    }
+    const uint destination = (pixel.y * params.size.x + pixel.x) * CHANNELS;
+    for (uint channel = 0; channel < CHANNELS; ++channel) {
+        outputValues[destination + channel] = max(accumulator[channel], Scalar(0.0));
+    }
+}
